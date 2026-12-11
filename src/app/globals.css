@@ -1,0 +1,275 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 240 25% 98%;
+    --foreground: 233 28% 12%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 233 28% 12%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 233 28% 12%;
+
+    --primary: 244 75% 59%;
+    --primary-foreground: 0 0% 100%;
+    --primary-soft: 244 90% 96%;
+
+    --secondary: 240 16% 95%;
+    --secondary-foreground: 233 20% 22%;
+
+    --muted: 240 16% 95.5%;
+    --muted-foreground: 236 10% 45%;
+
+    --accent: 244 60% 96%;
+    --accent-foreground: 244 60% 40%;
+
+    --destructive: 347 77% 50%;
+    --destructive-foreground: 0 0% 100%;
+
+    --success: 160 84% 34%;
+    --success-foreground: 0 0% 100%;
+    --success-soft: 154 70% 94%;
+
+    --warning: 32 94% 44%;
+    --warning-foreground: 0 0% 100%;
+    --warning-soft: 42 96% 92%;
+
+    --danger: 347 77% 50%;
+    --danger-foreground: 0 0% 100%;
+    --danger-soft: 350 89% 96%;
+
+    --info: 201 90% 42%;
+    --info-foreground: 0 0% 100%;
+    --info-soft: 199 90% 94%;
+
+    --surface-1: 0 0% 100%;
+    --surface-2: 240 22% 97%;
+    --surface-3: 240 20% 94%;
+
+    --border: 236 15% 90%;
+    --input: 236 15% 87%;
+    --ring: 244 75% 59%;
+
+    --radius: 0.9rem;
+
+    --sidebar: 0 0% 100%;
+    --sidebar-border: 236 15% 91%;
+
+    --chart-1: 244 75% 59%;
+    --chart-2: 199 90% 48%;
+    --chart-3: 160 70% 40%;
+    --chart-4: 38 92% 52%;
+    --chart-5: 320 76% 56%;
+  }
+
+  .dark {
+    --background: 240 20% 5.5%;
+    --foreground: 240 24% 96%;
+
+    --card: 240 17% 8.5%;
+    --card-foreground: 240 24% 96%;
+
+    --popover: 240 18% 9%;
+    --popover-foreground: 240 24% 96%;
+
+    --primary: 245 92% 68%;
+    --primary-foreground: 248 30% 10%;
+    --primary-soft: 245 45% 16%;
+
+    --secondary: 240 12% 13%;
+    --secondary-foreground: 240 16% 88%;
+
+    --muted: 240 12% 13%;
+    --muted-foreground: 238 10% 62%;
+
+    --accent: 245 35% 16%;
+    --accent-foreground: 245 80% 82%;
+
+    --destructive: 350 80% 55%;
+    --destructive-foreground: 0 0% 100%;
+
+    --success: 158 68% 42%;
+    --success-foreground: 160 30% 8%;
+    --success-soft: 160 45% 12%;
+
+    --warning: 38 92% 55%;
+    --warning-foreground: 38 40% 10%;
+    --warning-soft: 38 50% 13%;
+
+    --danger: 350 80% 55%;
+    --danger-foreground: 0 0% 100%;
+    --danger-soft: 350 50% 13%;
+
+    --info: 199 88% 55%;
+    --info-foreground: 199 40% 8%;
+    --info-soft: 200 55% 12%;
+
+    --surface-1: 240 17% 8.5%;
+    --surface-2: 240 15% 11%;
+    --surface-3: 240 13% 14%;
+
+    --border: 240 11% 17%;
+    --input: 240 11% 20%;
+    --ring: 245 92% 68%;
+
+    --sidebar: 240 18% 7%;
+    --sidebar-border: 240 11% 15%;
+
+    --chart-1: 245 92% 70%;
+    --chart-2: 199 88% 58%;
+    --chart-3: 158 68% 48%;
+    --chart-4: 38 92% 58%;
+    --chart-5: 320 80% 64%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "ss01" on, "cv01" on, "cv11" on;
+  }
+
+  ::selection {
+    background-color: hsl(var(--primary) / 0.22);
+    color: hsl(var(--foreground));
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--foreground) / 0.12);
+    border-radius: 999px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: hsl(var(--foreground) / 0.22);
+  }
+
+  :focus-visible {
+    outline: 2px solid hsl(var(--ring) / 0.65);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .app-aurora {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .app-aurora::before {
+    content: "";
+    position: fixed;
+    inset: -30% -10% auto -10%;
+    height: 70vh;
+    z-index: -1;
+    background:
+      radial-gradient(42% 55% at 18% 30%, hsl(var(--primary) / 0.16), transparent 70%),
+      radial-gradient(36% 48% at 78% 12%, hsl(var(--info) / 0.1), transparent 70%),
+      radial-gradient(30% 42% at 55% 55%, hsl(var(--chart-5) / 0.08), transparent 72%);
+    filter: blur(20px);
+    animation: aurora-shift 22s ease-in-out infinite;
+    pointer-events: none;
+  }
+
+  .dark .app-aurora::before {
+    background:
+      radial-gradient(42% 55% at 18% 30%, hsl(var(--primary) / 0.24), transparent 70%),
+      radial-gradient(36% 48% at 78% 12%, hsl(var(--info) / 0.14), transparent 70%),
+      radial-gradient(30% 42% at 55% 55%, hsl(var(--chart-5) / 0.12), transparent 72%);
+  }
+
+  .glass-panel {
+    background-color: hsl(var(--card) / 0.72);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    border: 1px solid hsl(var(--border) / 0.8);
+  }
+
+  .surface-card {
+    @apply rounded-3xl border border-border/70 bg-card shadow-soft;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .text-gradient {
+    background-image: linear-gradient(
+      100deg,
+      hsl(var(--foreground)) 10%,
+      hsl(var(--primary)) 55%,
+      hsl(var(--info)) 95%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+
+  .number-tabular {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+
+  .dot-grid {
+    background-image: radial-gradient(hsl(var(--foreground) / 0.08) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+
+  .noise-overlay {
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.35'/%3E%3C/svg%3E");
+  }
+
+  .hide-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .hide-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mobile-safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@layer utilities {
+  .stagger-1 {
+    animation-delay: 60ms;
+  }
+  .stagger-2 {
+    animation-delay: 120ms;
+  }
+  .stagger-3 {
+    animation-delay: 180ms;
+  }
+  .stagger-4 {
+    animation-delay: 240ms;
+  }
+  .stagger-5 {
+    animation-delay: 300ms;
+  }
+  .stagger-6 {
+    animation-delay: 360ms;
+  }
+}
