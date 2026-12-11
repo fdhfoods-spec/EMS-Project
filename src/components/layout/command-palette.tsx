@@ -58,7 +58,7 @@ export function CommandPalette({ auth }: { auth: AppAuth }) {
       .map((group) => ({
         ...group,
         items: group.items.filter((item) => {
-          if (item.href === "/admin" && auth?.role !== "admin") return false;
+          if (item.href.startsWith("/admin") && auth?.role !== "admin") return false;
           if (!normalized) return true;
           return (
             item.label.toLowerCase().includes(normalized) ||

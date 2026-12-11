@@ -25,6 +25,7 @@ import { toast } from "sonner";
 import { cn, formatRelativeTime } from "@/lib/utils";
 import { useOnboarding } from "@/hooks/use-onboarding";
 import { formatShortDate } from "@/lib/onboarding";
+import { computeAdminOnboardingSummary } from "@/lib/onboarding-workflow";
 import type {
   OnboardingEmployee,
   OnboardingStatus,
@@ -64,12 +65,6 @@ const acceptedStatuses: OnboardingStatus[] = [
   "OFFER_ACCEPTED",
   "WELCOME_SENT",
   "ACCOUNT_PENDING",
-  "PROFILE_SETUP",
-  "DIGITAL_ID_READY",
-  "ACTIVE",
-];
-
-const activatedStatuses: OnboardingStatus[] = [
   "PROFILE_SETUP",
   "DIGITAL_ID_READY",
   "ACTIVE",
@@ -141,7 +136,12 @@ function CandidateRow({ employee }: { employee: OnboardingEmployee }) {
         </div>
 
         <div className="sm:w-44 sm:shrink-0">
-          <OnboardingMiniProgress status={employee.status} />
+          <OnboardingMiniProgress
+            status={employee.status}
+            accountActivated={employee.accountActivated}
+            accountInvited={employee.accountInvited}
+            accountStatus={employee.accountStatus}
+          />
         </div>
 
         <div className="flex items-center justify-between gap-2 sm:justify-end">
@@ -162,51 +162,37 @@ export function OnboardingDashboard() {
     onboardings,
     ready,
     error,
-    isDemo,
-    resetDemo,
     refresh,
     createOfferLink,
   } = useOnboarding();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterKey>("all");
 
+  const summary = useMemo(
+    () => computeAdminOnboardingSummary(onboardings),
+    [onboardings],
+  );
+
   const counts = useMemo(() => {
-    const total = onboardings.length;
-    const draft = onboardings.filter(
-      (employee) => employee.status === "DRAFT",
-    ).length;
     const offerSent = onboardings.filter(
       (employee) => employee.status === "OFFER_SENT",
     ).length;
     const accepted = onboardings.filter((employee) =>
       acceptedStatuses.includes(employee.status),
     ).length;
-    const welcomePending = onboardings.filter(
-      (employee) => employee.status === "OFFER_ACCEPTED",
-    ).length;
-    const activated = onboardings.filter((employee) =>
-      activatedStatuses.includes(employee.status),
-    ).length;
-    const completed = onboardings.filter(
-      (employee) => employee.status === "ACTIVE",
-    ).length;
-    const pipeline = onboardings.filter(
-      (employee) =>
-        employee.status !== "ACTIVE" &&
-        employee.status !== "OFFER_DECLINED",
-    ).length;
 
     return {
-      total,
-      draft,
+      total: summary.total,
+      notStarted: summary.notStarted,
+      inProgress: summary.inProgress,
+      completed: summary.completed,
+      pendingInvitations: summary.pendingInvitations,
+      declined: summary.declined,
       offerSent,
       accepted,
-      welcomePending,
-      activated,
-      completed,
-      pipeline,
+      activated: summary.accountsActivated,
     };
-  }, [onboardings]);
+  }, [onboardings, summary]);
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -295,14 +281,6 @@ export function OnboardingDashboard() {
               variant="outline"
               size="sm"
               onClick={() => {
-                if (isDemo) {
-                  resetDemo();
-                  toast("Demo data restored", {
-                    description:
-                      "All onboarding records are back to their original state.",
-                  });
-                  return;
-                }
                 void refresh().then(() => {
                   toast.success("Onboarding refreshed", {
                     description: "The latest records are now in view.",
@@ -311,7 +289,7 @@ export function OnboardingDashboard() {
               }}
             >
               <RotateCcw className="size-3.5" />
-              {isDemo ? "Reset demo" : "Refresh"}
+              Refresh
             </Button>
             <Button asChild variant="gradient" size="sm">
               <Link href="/admin/onboarding/new">
@@ -356,7 +334,7 @@ export function OnboardingDashboard() {
               icon={<Users className="size-4" />}
               label="Total onboarding"
               value={counts.total}
-              description={`${counts.pipeline} in the active pipeline`}
+              description={`${counts.inProgress} currently in progress`}
               trailing={
                 <Badge variant="soft" size="sm">
                   Live
@@ -364,50 +342,50 @@ export function OnboardingDashboard() {
               }
             />
             <StatCard
-              icon={<Send className="size-4" />}
-              label="Offer letters sent"
-              value={counts.offerSent}
-              description="Awaiting a candidate response"
+              icon={<FilePenLine className="size-4" />}
+              label="Not started"
+              value={counts.notStarted}
+              description="Draft records awaiting send"
               tone="info"
+            />
+            <StatCard
+              icon={<Send className="size-4" />}
+              label="In progress"
+              value={counts.inProgress}
+              description={`${counts.pendingInvitations} pending invitation`}
+              tone="warning"
               trailing={
-                <Badge variant="info" size="sm">
-                  {counts.offerSent} pending
+                <Badge variant="warning" size="sm">
+                  {counts.pendingInvitations} invites
                 </Badge>
               }
             />
             <StatCard
               icon={<CheckCircle2 className="size-4" />}
-              label="Offers accepted"
-              value={counts.accepted}
-              description="Cumulative candidate yeses"
+              label="Completed"
+              value={counts.completed}
+              description={`${counts.activated} accounts activated`}
               tone="success"
-            />
-            <StatCard
-              icon={<UserCheck className="size-4" />}
-              label="Accounts activated"
-              value={counts.activated}
-              description="Orbit access provisioned"
-              tone="warning"
             />
           </div>
 
           <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
             {[
               {
-                label: "Drafts",
-                value: counts.draft,
-                icon: FilePenLine,
-                tone: "bg-muted text-muted-foreground",
-              },
-              {
-                label: "Welcome pending",
-                value: counts.welcomePending,
+                label: "Pending invitations",
+                value: counts.pendingInvitations,
                 icon: Mail,
                 tone: "bg-warning-soft text-warning",
               },
               {
-                label: "Recently completed",
-                value: counts.completed,
+                label: "Offers accepted",
+                value: counts.accepted,
+                icon: UserCheck,
+                tone: "bg-info-soft text-info",
+              },
+              {
+                label: "Recently onboarded",
+                value: summary.recentlyOnboarded.length,
                 icon: PartyPopper,
                 tone: "bg-success-soft text-success",
               },
@@ -622,22 +600,6 @@ export function OnboardingDashboard() {
                       No completed onboarding yet.
                     </p>
                   ) : null}
-                </CardContent>
-              </Card>
-
-              <Card className="border-dashed">
-                <CardContent className="flex items-start gap-2.5 pt-4">
-                  <span className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-lg bg-info-soft text-info">
-                    <Sparkles className="size-3.5" />
-                  </span>
-                  <p className="text-[10px] leading-relaxed text-muted-foreground">
-                    <span className="font-semibold text-foreground">
-                      Demo workflow.
-                    </span>{" "}
-                    Every action persists in your browser. Use the candidate link
-                    to accept the offer, then return here to send the welcome email
-                    and activate the account.
-                  </p>
                 </CardContent>
               </Card>
             </aside>

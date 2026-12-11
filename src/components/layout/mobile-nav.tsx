@@ -51,7 +51,7 @@ function MobileNavItem({
   );
 }
 
-export function MobileNav({}: { auth: AppAuth }) {
+export function MobileNav({ auth }: { auth: AppAuth }) {
   const pathname = usePathname();
   const { unreadCount } = useNotifications();
   const [quickOpen, setQuickOpen] = useState(false);
@@ -123,7 +123,11 @@ export function MobileNav({}: { auth: AppAuth }) {
         </div>
       </nav>
 
-      <QuickActionSheet open={quickOpen} onOpenChange={setQuickOpen} />
+      <QuickActionSheet
+        open={quickOpen}
+        onOpenChange={setQuickOpen}
+        firstName={auth?.profile.firstName ?? null}
+      />
 
       <Sheet open={notificationsOpen} onOpenChange={setNotificationsOpen}>
         <SheetContent

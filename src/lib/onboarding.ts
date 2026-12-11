@@ -11,7 +11,6 @@ import type {
   PublicOfferEmployee,
 } from "@/types/onboarding";
 import { companyProfile } from "@/lib/mock-data/onboarding";
-import { getEmployeeById } from "@/lib/mock-data/employees";
 
 export const departments: Department[] = [
   "Engineering",
@@ -114,8 +113,8 @@ export const onboardingProgressSteps: OnboardingProgressStep[] = [
   },
   {
     key: "account-activated",
-    label: "Account activated",
-    description: "Orbit access provisioned",
+    label: "Account setup",
+    description: "Invitation sent & account activated",
   },
   {
     key: "profile-completed",
@@ -150,20 +149,58 @@ export function getOnboardingStatusMeta(status: OnboardingStatus) {
   return onboardingStatusMeta[status];
 }
 
-export function getOnboardingProgress(status: OnboardingStatus) {
-  const completed = completedStepsByStatus[status];
+export interface OnboardingProgressAccountContext {
+  accountActivated?: boolean;
+  accountInvited?: boolean;
+  accountStatus?: "pending" | "invited" | "active" | "disabled" | "unprovisioned";
+}
+
+export function getOnboardingProgress(
+  status: OnboardingStatus,
+  account?: OnboardingProgressAccountContext,
+) {
+  let completed = completedStepsByStatus[status];
   const total = onboardingProgressSteps.length;
+
+  // Never infer account activation from onboarding status alone.
+  // Step index 4 ("Account setup") can only be marked complete when accountActivated === true.
+  const hasExplicitAccountInfo =
+    account !== undefined && account.accountActivated !== undefined;
+  if (hasExplicitAccountInfo && !account.accountActivated && completed > 4) {
+    completed = 4;
+  }
+
   const percent = Math.round((completed / total) * 100);
   const activeIndex = Math.min(completed, total - 1);
   const current = onboardingProgressSteps[activeIndex];
+
+  let currentLabel: string;
+  if (status === "OFFER_DECLINED") {
+    currentLabel = "Offer declined";
+  } else if (status === "ACTIVE" && (!hasExplicitAccountInfo || account.accountActivated)) {
+    currentLabel = "Onboarding complete";
+  } else if (activeIndex === 4) {
+    if (account?.accountActivated) {
+      currentLabel = "Account activated";
+    } else if (
+      account?.accountInvited ||
+      account?.accountStatus === "invited" ||
+      status === "ACCOUNT_PENDING"
+    ) {
+      currentLabel = "Next: Awaiting account activation";
+    } else {
+      currentLabel = "Next: Send account invitation";
+    }
+  } else {
+    currentLabel = `Next: ${current.label}`;
+  }
 
   return {
     completed,
     total,
     percent,
     activeIndex,
-    currentLabel:
-      status === "OFFER_DECLINED" ? "Offer declined" : current.label,
+    currentLabel,
     terminal: status === "OFFER_DECLINED",
   };
 }
@@ -268,10 +305,6 @@ export function buildTemplateContext(
   employee: OfferLetterEmployee,
   managerNameOverride?: string,
 ) {
-  const manager =
-    !managerNameOverride && !employee.managerName && employee.managerId
-      ? getEmployeeById(employee.managerId)
-      : undefined;
   return {
     employee_name: employee.fullName,
     designation: employee.designation,
@@ -280,11 +313,7 @@ export function buildTemplateContext(
     company_name: companyProfile.name,
     employee_id: employee.employeeId ?? "Private",
     reporting_manager:
-      managerNameOverride ??
-      employee.managerName ??
-      (manager
-        ? `${manager.firstName} ${manager.lastName}`
-        : "People Experience"),
+      managerNameOverride ?? employee.managerName ?? "People Experience",
     employment_type: employmentTypeLabels[employee.employmentType],
     response_deadline: formatDisplayDate(getResponseDeadline(employee)),
   };
@@ -321,8 +350,14 @@ export function getOnboardingTimeline(
       tone: "primary",
     },
     {
-      label: "Offer letter sent",
-      description: `Delivered to ${employee.personalEmail}`,
+      label:
+        employee.offerEmailStatus === "preview"
+          ? "Offer preview recorded"
+          : "Offer letter sent",
+      description:
+        employee.offerEmailStatus === "preview"
+          ? "Recorded as preview (email provider not configured)"
+          : `Sent to ${employee.personalEmail}`,
       at: employee.offer.sentAt,
       tone: "info",
     },
@@ -335,8 +370,14 @@ export function getOnboardingTimeline(
       tone: employee.declinedAt ? "danger" : "success",
     },
     {
-      label: "Welcome email sent",
-      description: "First-day details and next steps shared",
+      label:
+        employee.welcomeEmailStatus === "preview"
+          ? "Welcome preview recorded"
+          : "Welcome email sent",
+      description:
+        employee.welcomeEmailStatus === "preview"
+          ? "Recorded as preview (email provider not configured)"
+          : "First-day details and next steps shared",
       at: employee.welcome.sentAt,
       tone: "warning",
     },

@@ -1,25 +1,19 @@
 import { NextResponse } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+
+import { ApiError, handleRouteError } from "@/lib/server/api";
+import { requireAuthenticatedProfile } from "@/lib/server/auth";
+import { listTeamDirectory } from "@/lib/server/employees";
 
 export async function GET() {
   try {
-    const supabase = await createSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json({ employees: [] }, { status: 401 });
+    const auth = await requireAuthenticatedProfile();
+    if (!auth) {
+      throw new ApiError(503, "Supabase is not configured.");
     }
 
-    const { data } = await supabase
-      .from("profiles")
-      .select("*")
-      .neq("employment_status", "archived")
-      .order("updated_at", { ascending: false });
-
-    return NextResponse.json({ employees: data });
+    const employees = await listTeamDirectory();
+    return NextResponse.json({ employees, count: employees.length });
   } catch (error) {
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 });
+    return handleRouteError(error);
   }
 }

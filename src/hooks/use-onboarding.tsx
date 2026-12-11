@@ -11,7 +11,6 @@ import {
 } from "react";
 
 import type {
-  EmailDispatchResult,
   OfferLinkResult,
   OnboardingActionResult,
   OnboardingDraftInput,
@@ -22,40 +21,16 @@ import type {
   PublicOfferEmployee,
 } from "@/types/onboarding";
 import type { AuthChangeEvent } from "@supabase/supabase-js";
-
 import type { Department } from "@/types";
-import {
-  defaultOfferEmail,
-  defaultWelcomeEmail,
-  offerTemplates,
-  seedOnboardings,
-} from "@/lib/mock-data/onboarding";
-import { employees } from "@/lib/mock-data/employees";
-import {
-  buildOfferToken,
-  departments as demoDepartments,
-  getNextEmployeeId,
-} from "@/lib/onboarding";
+import { getNextEmployeeId } from "@/lib/onboarding";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
-
-const STORAGE_KEY = "orbit:onboarding:v1";
-
-const demoManagers: OnboardingManagerOption[] = employees
-  .filter((employee) => employee.role === "manager" || employee.role === "admin")
-  .map((employee) => ({
-    id: employee.id,
-    name: `${employee.firstName} ${employee.lastName}`,
-    designation: employee.designation,
-    department: employee.department,
-  }));
 
 interface OnboardingContextValue {
   onboardings: OnboardingEmployee[];
   ready: boolean;
   error: string | null;
   mode: OnboardingMode;
-  isDemo: boolean;
   nextEmployeeId: string;
   departments: Department[];
   managers: OnboardingManagerOption[];
@@ -77,16 +52,9 @@ interface OnboardingContextValue {
   ) => Promise<OnboardingEmployee>;
   inviteAccount: (id: string) => Promise<OnboardingActionResult>;
   createOfferLink: (id: string) => Promise<OfferLinkResult>;
-  resetDemo: () => void;
 }
 
 const OnboardingContext = createContext<OnboardingContextValue | null>(null);
-
-const demoEmailResult: EmailDispatchResult = {
-  status: "preview",
-  message:
-    "Demo mode records the email as a preview. Connect Supabase and an email provider for live delivery.",
-};
 
 function upsertOnboarding(
   onboardings: OnboardingEmployee[],
@@ -99,73 +67,27 @@ function upsertOnboarding(
   );
 }
 
-function createOnboarding(
-  input: OnboardingDraftInput,
-  existing: OnboardingEmployee | undefined,
-  nextEmployeeId: string,
-): OnboardingEmployee {
-  const now = new Date().toISOString();
-  const template =
-    offerTemplates.find((item) => item.id === input.offerTemplateId) ??
-    offerTemplates[0];
-  const id =
-    existing?.id ??
-    `ob-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-  const token = existing?.token ?? buildOfferToken(input.fullName, id);
-
-  return {
-    id,
-    token,
-    fullName: input.fullName.trim(),
-    personalEmail: input.personalEmail.trim(),
-    phone: input.phone.trim(),
-    department: input.department,
-    designation: input.designation.trim(),
-    joiningDate: input.joiningDate,
-    employeeId: input.employeeId || existing?.employeeId || nextEmployeeId,
-    role: input.role,
-    employmentType: input.employmentType,
-    managerId: input.managerId,
-    managerName: input.managerName,
-    status: existing?.status ?? "DRAFT",
-    offer: {
-      templateId: input.offerTemplateId,
-      content: input.offerLetterContent || template.content,
-      emailSubject: input.offerEmailSubject || defaultOfferEmail.subject,
-      emailMessage: input.offerEmailMessage || defaultOfferEmail.message,
-      sentAt: existing?.offer.sentAt ?? null,
-    },
-    welcome: {
-      subject: input.welcomeEmailSubject || defaultWelcomeEmail.subject,
-      message: input.welcomeEmailMessage || defaultWelcomeEmail.message,
-      sentAt: existing?.welcome.sentAt ?? null,
-    },
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
-    acceptedAt: existing?.acceptedAt ?? null,
-    declinedAt: existing?.declinedAt ?? null,
-    completedAt: existing?.completedAt ?? null,
-  };
-}
-
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     ...init,
     headers: {
       "Content-Type": "application/json",
       ...init?.headers,
     },
-    cache: "no-store",
   });
-  const payload = (await response.json().catch(() => ({}))) as {
-    error?: string;
-  } & T;
+
+  const payload = (await response.json().catch(() => null)) as
+    | (T & { error?: string })
+    | null;
 
   if (!response.ok) {
-    throw new Error(payload.error || "The request could not be completed.");
+    throw new Error(
+      payload?.error ??
+        `Request failed (${response.status}). Please try again.`,
+    );
   }
 
-  return payload;
+  return payload as T;
 }
 
 export function OnboardingProvider({
@@ -173,473 +95,208 @@ export function OnboardingProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const mode: OnboardingMode = isSupabaseConfigured() ? "supabase" : "demo";
-  const [onboardings, setOnboardings] = useState<OnboardingEmployee[]>(() =>
-    mode === "demo" ? seedOnboardings : [],
-  );
+  const configured = isSupabaseConfigured();
+  const mode: OnboardingMode = "supabase";
+  const [onboardings, setOnboardings] = useState<OnboardingEmployee[]>([]);
   const [ready, setReady] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [configurationError, setConfigurationError] = useState<string | null>(
-    null,
+  const [error, setError] = useState<string | null>(
+    configured
+      ? null
+      : "Supabase is not configured. Connect Supabase to load onboarding records.",
   );
-  const [departments, setDepartments] = useState<Department[]>(() =>
-    mode === "demo" ? demoDepartments : [],
-  );
-  const [managers, setManagers] = useState<OnboardingManagerOption[]>(() =>
-    mode === "demo" ? demoManagers : [],
-  );
-  const onboardingsRef = useRef(onboardings);
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [managers, setManagers] = useState<OnboardingManagerOption[]>([]);
+  const [nextEmployeeId, setNextEmployeeId] = useState("EMP001");
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
+
+  const loadLiveData = useCallback(async () => {
+    if (!configured) {
+      setError(
+        "Supabase is not configured. Connect Supabase to load onboarding records.",
+      );
+      setReady(true);
+      return;
+    }
+
+    if (refreshInFlightRef.current) {
+      return refreshInFlightRef.current;
+    }
+
+    const request = (async () => {
+      try {
+        setError(null);
+        const [listResult, optionsResult] = await Promise.allSettled([
+          apiJson<{ onboardings: OnboardingEmployee[] }>("/api/onboarding"),
+          apiJson<{
+            departments: Department[];
+            managers: OnboardingManagerOption[];
+            nextEmployeeId: string;
+          }>("/api/onboarding/options"),
+        ]);
+
+        if (listResult.status === "fulfilled") {
+          setOnboardings(listResult.value.onboardings);
+        } else {
+          setOnboardings([]);
+          const message =
+            listResult.reason instanceof Error
+              ? listResult.reason.message
+              : "Could not load onboarding records.";
+          setError(message);
+        }
+
+        if (optionsResult.status === "fulfilled") {
+          setDepartments(optionsResult.value.departments);
+          setManagers(optionsResult.value.managers);
+          setNextEmployeeId(optionsResult.value.nextEmployeeId);
+        }
+      } finally {
+        setReady(true);
+        refreshInFlightRef.current = null;
+      }
+    })();
+
+    refreshInFlightRef.current = request;
+    return request;
+  }, [configured]);
 
   useEffect(() => {
-    onboardingsRef.current = onboardings;
-  }, [onboardings]);
+    void loadLiveData();
+
+    if (!configured) return;
+
+    const supabase = createSupabaseBrowserClient();
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event: AuthChangeEvent) => {
+      if (
+        event === "SIGNED_IN" ||
+        event === "SIGNED_OUT" ||
+        event === "TOKEN_REFRESHED" ||
+        event === "USER_UPDATED"
+      ) {
+        void loadLiveData();
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, [configured, loadLiveData]);
 
   const refresh = useCallback(async () => {
-    if (mode === "demo") {
-      setReady(true);
-      return;
-    }
-
-    try {
-      setError(null);
-      const data = await requestJson<{ onboardings: OnboardingEmployee[] }>(
-        "/api/onboarding",
-      );
-      setOnboardings(data.onboardings);
-    } catch (loadError) {
-      setOnboardings([]);
-      setError(
-        loadError instanceof Error
-          ? loadError.message
-          : "Could not load onboarding records.",
-      );
-    } finally {
-      setReady(true);
-    }
-  }, [mode]);
-
-  useEffect(() => {
-    if (mode === "demo") {
-      try {
-        const raw = window.localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as OnboardingEmployee[];
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setOnboardings(parsed);
-          }
-        }
-      } catch {
-        // Keep the seeded demo data if storage is unavailable.
-      }
-      setReady(true);
-      return;
-    }
-
-    void refresh();
-  }, [mode, refresh]);
-
-  useEffect(() => {
-    if (mode !== "demo" || !ready) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(onboardings));
-    } catch {
-      // Persistence is best-effort for the demo.
-    }
-  }, [mode, onboardings, ready]);
-
-  useEffect(() => {
-    if (mode !== "supabase") return;
-
-    let cancelled = false;
-    const checkConfiguration = async () => {
-      try {
-        const status = await requestJson<{
-          supabase?: {
-            serverConfigured?: boolean;
-            message?: string | null;
-          };
-        }>("/api/health");
-        if (cancelled) return;
-        setConfigurationError(
-          status.supabase?.serverConfigured === false
-            ? (status.supabase.message ??
-                "Supabase server configuration is incomplete.")
-            : null,
-        );
-      } catch {
-        if (!cancelled) {
-          setConfigurationError(
-            "Could not verify Supabase server configuration.",
-          );
-        }
-      }
-    };
-
-    void checkConfiguration();
-    return () => {
-      cancelled = true;
-    };
-  }, [mode]);
-
-  const loadOptions = useCallback(async () => {
-    if (mode !== "supabase") return;
-
-    try {
-      const options = await requestJson<{
-        departments: string[];
-        managers: OnboardingManagerOption[];
-      }>("/api/onboarding/options");
-
-      if (options.departments.length > 0) {
-        setDepartments(options.departments as Department[]);
-      }
-      if (options.managers.length > 0) {
-        setManagers(options.managers);
-      }
-    } catch {
-      // Fall back to the bundled demo options if the directory is empty.
-    }
-  }, [mode]);
-
-  useEffect(() => {
-    if (mode !== "supabase") return;
-    void loadOptions();
-  }, [mode, loadOptions]);
-
-  useEffect(() => {
-    if (mode !== "supabase") return;
-
-    let unsubscribe: (() => void) | undefined;
-
-    try {
-      const supabase = createSupabaseBrowserClient();
-      const {
-        data: { subscription },
-      } = supabase.auth.onAuthStateChange((event: AuthChangeEvent) => {
-        if (event === "SIGNED_OUT") {
-          setOnboardings([]);
-          setError(null);
-          setReady(true);
-          return;
-        }
-
-        if (event === "SIGNED_IN") {
-          void refresh();
-          void loadOptions();
-        }
-      });
-      unsubscribe = () => subscription.unsubscribe();
-    } catch {
-      setConfigurationError("Supabase browser configuration is invalid.");
-    }
-
-    return () => unsubscribe?.();
-  }, [mode, refresh, loadOptions]);
-
-  const nextEmployeeId = useMemo(
-    () => getNextEmployeeId(onboardings),
-    [onboardings],
-  );
+    await loadLiveData();
+  }, [loadLiveData]);
 
   const saveDraft = useCallback(
     async (input: OnboardingDraftInput, id?: string) => {
-      if (mode === "supabase") {
-        const data = await requestJson<{ onboarding: OnboardingEmployee }>(
-          id ? `/api/onboarding/${id}` : "/api/onboarding",
-          {
-            method: id ? "PATCH" : "POST",
-            body: JSON.stringify(input),
-          },
-        );
-        setOnboardings((previous) =>
-          upsertOnboarding(previous, data.onboarding),
-        );
-        return data.onboarding;
-      }
-
-      const existing = id
-        ? onboardingsRef.current.find((employee) => employee.id === id)
-        : undefined;
-      const next = createOnboarding(
-        input,
-        existing,
-        getNextEmployeeId(onboardingsRef.current),
+      const { onboarding } = await apiJson<{ onboarding: OnboardingEmployee }>(
+        id ? `/api/onboarding/${id}` : "/api/onboarding",
+        {
+          method: id ? "PATCH" : "POST",
+          body: JSON.stringify(input),
+        },
       );
-
-      setOnboardings((previous) => upsertOnboarding(previous, next));
-      return next;
+      setOnboardings((current) => upsertOnboarding(current, onboarding));
+      setNextEmployeeId((currentId) => {
+        const nextNumeric =
+          Number.parseInt(onboarding.employeeId.replace(/\D/g, ""), 10) + 1;
+        const currentNumeric = Number.parseInt(
+          currentId.replace(/\D/g, ""),
+          10,
+        );
+        if (Number.isFinite(nextNumeric) && nextNumeric > currentNumeric) {
+          return `EMP${String(nextNumeric).padStart(3, "0")}`;
+        }
+        return currentId;
+      });
+      return onboarding;
     },
-    [mode],
+    [],
   );
 
-  const sendOffer = useCallback(
-    async (id: string): Promise<OnboardingActionResult> => {
-      if (mode === "supabase") {
-        const data = await requestJson<OnboardingActionResult>(
-          `/api/onboarding/${id}/offer`,
-          { method: "POST" },
-        );
-        setOnboardings((previous) =>
-          upsertOnboarding(previous, data.onboarding),
-        );
-        return data;
-      }
+  const sendOffer = useCallback(async (id: string) => {
+    const result = await apiJson<OnboardingActionResult>(
+      `/api/onboarding/${id}/offer`,
+      { method: "POST" },
+    );
+    setOnboardings((current) => upsertOnboarding(current, result.onboarding));
+    return result;
+  }, []);
 
-      const now = new Date().toISOString();
-      const employee = onboardingsRef.current.find((item) => item.id === id);
-      if (!employee) throw new Error("Onboarding record not found.");
+  const acceptOffer = useCallback(async (token: string) => {
+    const { offer } = await apiJson<{ offer: PublicOfferEmployee }>(
+      `/api/onboarding/offer/${encodeURIComponent(token)}/accept`,
+      { method: "POST" },
+    );
+    return offer;
+  }, []);
 
-      const updated: OnboardingEmployee = {
-        ...employee,
-        status: employee.status === "DRAFT" ? "OFFER_SENT" : employee.status,
-        offer: { ...employee.offer, sentAt: now },
-        updatedAt: now,
-      };
-      setOnboardings((previous) => upsertOnboarding(previous, updated));
-
-      return { onboarding: updated, email: demoEmailResult };
-    },
-    [mode],
-  );
-
-  const acceptOffer = useCallback(
-    async (token: string): Promise<PublicOfferEmployee> => {
-      if (mode === "supabase") {
-        const data = await requestJson<{ onboarding: PublicOfferEmployee }>(
-          `/api/onboarding/offer/${encodeURIComponent(token)}/accept`,
-          { method: "POST" },
-        );
-        return data.onboarding;
-      }
-      const now = new Date().toISOString();
-      const employee = onboardingsRef.current.find(
-        (item) => item.token === token && item.status === "OFFER_SENT",
-      );
-      if (!employee) throw new Error("This offer link is not active.");
-
-      const updated: OnboardingEmployee = {
-        ...employee,
-        status: "OFFER_ACCEPTED",
-        acceptedAt: now,
-        declinedAt: null,
-        updatedAt: now,
-      };
-      setOnboardings((previous) => upsertOnboarding(previous, updated));
-      return {
-        fullName: updated.fullName,
-        designation: updated.designation,
-        department: updated.department,
-        joiningDate: updated.joiningDate,
-        employmentType: updated.employmentType,
-        status: updated.status,
-        managerName: updated.managerName,
-        offer: updated.offer,
-        welcome: { sentAt: updated.welcome.sentAt },
-        createdAt: updated.createdAt,
-      };
-    },
-    [mode],
-  );
-
-  const declineOffer = useCallback(
-    async (token: string): Promise<PublicOfferEmployee> => {
-      if (mode === "supabase") {
-        const data = await requestJson<{ onboarding: PublicOfferEmployee }>(
-          `/api/onboarding/offer/${encodeURIComponent(token)}/decline`,
-          { method: "POST" },
-        );
-        return data.onboarding;
-      }
-
-      const now = new Date().toISOString();
-      const employee = onboardingsRef.current.find(
-        (item) => item.token === token && item.status === "OFFER_SENT",
-      );
-      if (!employee) throw new Error("This offer link is not active.");
-
-      const updated: OnboardingEmployee = {
-        ...employee,
-        status: "OFFER_DECLINED",
-        declinedAt: now,
-        acceptedAt: null,
-        updatedAt: now,
-      };
-      setOnboardings((previous) => upsertOnboarding(previous, updated));
-      return {
-        fullName: updated.fullName,
-        designation: updated.designation,
-        department: updated.department,
-        joiningDate: updated.joiningDate,
-        employmentType: updated.employmentType,
-        status: updated.status,
-        managerName: updated.managerName,
-        offer: updated.offer,
-        welcome: { sentAt: updated.welcome.sentAt },
-        createdAt: updated.createdAt,
-      };
-    },
-    [mode],
-  );
+  const declineOffer = useCallback(async (token: string) => {
+    const { offer } = await apiJson<{ offer: PublicOfferEmployee }>(
+      `/api/onboarding/offer/${encodeURIComponent(token)}/decline`,
+      { method: "POST" },
+    );
+    return offer;
+  }, []);
 
   const sendWelcome = useCallback(
-    async (
-      id: string,
-      email?: { subject: string; message: string },
-    ): Promise<OnboardingActionResult> => {
-      if (mode === "supabase") {
-        const data = await requestJson<OnboardingActionResult>(
-          `/api/onboarding/${id}/welcome`,
-          {
-            method: "POST",
-            body: JSON.stringify({
-              subject: email?.subject ?? "",
-              message: email?.message ?? "",
-            }),
-          },
-        );
-        setOnboardings((previous) =>
-          upsertOnboarding(previous, data.onboarding),
-        );
-        return data;
-      }
-
-      const now = new Date().toISOString();
-      const employee = onboardingsRef.current.find((item) => item.id === id);
-      if (!employee) throw new Error("Onboarding record not found.");
-
-      if (
-        employee.status !== "OFFER_ACCEPTED" &&
-        employee.status !== "WELCOME_SENT"
-      ) {
-        throw new Error(
-          "The welcome email can only be sent after the offer is accepted.",
-        );
-      }
-
-      const updated: OnboardingEmployee = {
-        ...employee,
-        status:
-          employee.status === "OFFER_ACCEPTED"
-            ? "WELCOME_SENT"
-            : employee.status,
-        welcome: {
-          subject: email?.subject ?? employee.welcome.subject,
-          message: email?.message ?? employee.welcome.message,
-          sentAt: now,
+    async (id: string, email?: { subject: string; message: string }) => {
+      const result = await apiJson<OnboardingActionResult>(
+        `/api/onboarding/${id}/welcome`,
+        {
+          method: "POST",
+          body: JSON.stringify(email ?? {}),
         },
-        updatedAt: now,
-      };
-      setOnboardings((previous) => upsertOnboarding(previous, updated));
-      return { onboarding: updated, email: demoEmailResult };
+      );
+      setOnboardings((current) => upsertOnboarding(current, result.onboarding));
+      return result;
     },
-    [mode],
+    [],
   );
 
   const updateStatus = useCallback(
     async (id: string, status: OnboardingStatus) => {
-      if (mode === "supabase") {
-        const data = await requestJson<{ onboarding: OnboardingEmployee }>(
-          `/api/onboarding/${id}/status`,
-          {
-            method: "POST",
-            body: JSON.stringify({ status }),
-          },
-        );
-        setOnboardings((previous) =>
-          upsertOnboarding(previous, data.onboarding),
-        );
-        return data.onboarding;
-      }
-
-      const now = new Date().toISOString();
-      const employee = onboardingsRef.current.find((item) => item.id === id);
-      if (!employee) throw new Error("Onboarding record not found.");
-
-      const updated: OnboardingEmployee = {
-        ...employee,
-        status,
-        updatedAt: now,
-        declinedAt: status === "DRAFT" ? null : employee.declinedAt,
-        completedAt: status === "ACTIVE" ? now : employee.completedAt,
-      };
-      setOnboardings((previous) => upsertOnboarding(previous, updated));
-      return updated;
-    },
-    [mode],
-  );
-
-  const inviteAccount = useCallback(
-    async (id: string): Promise<OnboardingActionResult> => {
-      if (mode === "supabase") {
-        const data = await requestJson<OnboardingActionResult>(
-          `/api/onboarding/${id}/invite`,
-          {
-            method: "POST",
-            body: JSON.stringify({}),
-          },
-        );
-        setOnboardings((previous) =>
-          upsertOnboarding(previous, data.onboarding),
-        );
-        return data;
-      }
-
-      const now = new Date().toISOString();
-      const employee = onboardingsRef.current.find((item) => item.id === id);
-      if (!employee) throw new Error("Onboarding record not found.");
-      const updated: OnboardingEmployee = {
-        ...employee,
-        status: "ACCOUNT_PENDING",
-        updatedAt: now,
-      };
-      setOnboardings((previous) => upsertOnboarding(previous, updated));
-      return {
-        onboarding: updated,
-        email: {
-          status: "preview",
-          message:
-            "Demo mode does not create an auth account. Connect Supabase Auth to send real invitations.",
+      const { onboarding } = await apiJson<{ onboarding: OnboardingEmployee }>(
+        `/api/onboarding/${id}/status`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ status }),
         },
-      };
+      );
+      setOnboardings((current) => upsertOnboarding(current, onboarding));
+      return onboarding;
     },
-    [mode],
+    [],
   );
 
-  const createOfferLink = useCallback(
-    async (id: string): Promise<OfferLinkResult> => {
-      if (mode === "supabase") {
-        return requestJson<OfferLinkResult>(
-          `/api/onboarding/${id}/offer-link`,
-          { method: "POST" },
-        );
-      }
+  const inviteAccount = useCallback(async (id: string) => {
+    const result = await apiJson<OnboardingActionResult>(
+      `/api/onboarding/${id}/invite`,
+      { method: "POST" },
+    );
+    setOnboardings((current) => upsertOnboarding(current, result.onboarding));
+    return result;
+  }, []);
 
-      const employee = onboardingsRef.current.find((item) => item.id === id);
-      if (!employee) throw new Error("Onboarding record not found.");
-      return {
-        url: `${window.location.origin}/onboarding/offer/${employee.token}`,
-        expiresAt: new Date(
-          Date.now() + 7 * 24 * 60 * 60 * 1000,
-        ).toISOString(),
-      };
-    },
-    [mode],
+  const createOfferLink = useCallback(async (id: string) => {
+    return apiJson<OfferLinkResult>(`/api/onboarding/${id}/offer-link`, {
+      method: "POST",
+    });
+  }, []);
+
+  const resolvedNextEmployeeId = useMemo(
+    () => nextEmployeeId || getNextEmployeeId(onboardings),
+    [nextEmployeeId, onboardings],
   );
-
-  const resetDemo = useCallback(() => {
-    if (mode === "demo") {
-      setOnboardings(seedOnboardings);
-    }
-  }, [mode]);
 
   const value = useMemo<OnboardingContextValue>(
     () => ({
       onboardings,
       ready,
-      error: configurationError ?? error,
+      error,
       mode,
-      isDemo: mode === "demo",
-      nextEmployeeId,
+      nextEmployeeId: resolvedNextEmployeeId,
       departments,
       managers,
       refresh,
@@ -651,15 +308,13 @@ export function OnboardingProvider({
       updateStatus,
       inviteAccount,
       createOfferLink,
-      resetDemo,
     }),
     [
       onboardings,
       ready,
       error,
-      configurationError,
       mode,
-      nextEmployeeId,
+      resolvedNextEmployeeId,
       departments,
       managers,
       refresh,
@@ -671,7 +326,6 @@ export function OnboardingProvider({
       updateStatus,
       inviteAccount,
       createOfferLink,
-      resetDemo,
     ],
   );
 

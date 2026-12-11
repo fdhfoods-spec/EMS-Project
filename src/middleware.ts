@@ -40,6 +40,8 @@ export async function middleware(request: NextRequest) {
     "/workspace",
     "/team",
     "/attendance",
+    "/leave",
+    "/onboarding",
     "/challenges",
     "/ideas",
     "/connect",
@@ -63,11 +65,17 @@ export async function middleware(request: NextRequest) {
     if (pathname === "/admin" || pathname.startsWith("/admin/")) {
       const { data: profile } = await supabase
         .from("profiles")
-        .select("role")
-        .eq("id", user.id)
+        .select("role, employment_status, account_status")
+        .or(`auth_user_id.eq.${user.id},id.eq.${user.id}`)
+        .limit(1)
         .maybeSingle();
 
-      if (profile?.role !== "admin") {
+      const isActiveAdmin =
+        profile?.role === "admin" &&
+        profile.employment_status !== "archived" &&
+        profile.account_status !== "disabled";
+
+      if (!isActiveAdmin) {
         const workspace = NextResponse.redirect(
           new URL("/workspace?error=admin_required", request.url),
         );

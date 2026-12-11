@@ -4,13 +4,20 @@ import Link from "next/link";
 import { motion } from "framer-motion";
 import { IdCard, Sparkles } from "lucide-react";
 
-import { currentEmployee } from "@/lib/mock-data/employees";
 import { workspaceStats } from "@/lib/mock-data/workspace";
+import {
+  formatGreetingHeadline,
+  type WorkspaceIdentity,
+} from "@/lib/workspace-identity";
 import { formatDateLong, getGreeting } from "@/lib/utils";
 import { EmployeeAvatar } from "@/components/shared/employee-avatar";
 import { Button } from "@/components/ui/button";
 
-export function GreetingHeader() {
+export function GreetingHeader({
+  identity,
+}: {
+  identity: WorkspaceIdentity;
+}) {
   const now = new Date();
   const greeting = getGreeting(now);
 
@@ -18,8 +25,8 @@ export function GreetingHeader() {
     <header className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
       <div className="flex min-w-0 items-start gap-3.5 sm:gap-4">
         <EmployeeAvatar
-          name={`${currentEmployee.firstName} ${currentEmployee.lastName}`}
-          status={currentEmployee.status}
+          name={identity.fullName}
+          status={identity.avatarStatus}
           statusPulse
           size="xl"
           ring
@@ -29,17 +36,17 @@ export function GreetingHeader() {
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
             <span>{formatDateLong(now)}</span>
             <span className="size-1 rounded-full bg-muted-foreground/30" />
-            <span>{currentEmployee.employeeId}</span>
+            <span>{identity.employeeId}</span>
             <span className="size-1 rounded-full bg-muted-foreground/30" />
-            <span className="text-primary">{currentEmployee.department}</span>
+            <span className="text-primary">{identity.department}</span>
             <span className="hidden items-center gap-1 text-muted-foreground/70 sm:inline-flex">
               <span className="size-1 rounded-full bg-muted-foreground/30" />
-              Hybrid
+              {identity.workMode}
             </span>
           </div>
           <h1 className="mt-1.5 text-[26px] font-bold leading-[1.12] tracking-[-0.035em] sm:text-[33px]">
             <span suppressHydrationWarning>
-              {greeting}, {currentEmployee.firstName}
+              {formatGreetingHeadline(greeting, identity.firstName)}
             </span>{" "}
             <motion.span
               className="inline-block origin-[70%_80%]"

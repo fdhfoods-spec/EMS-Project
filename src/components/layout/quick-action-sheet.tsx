@@ -12,6 +12,7 @@ import { toast } from "sonner";
 
 import { quickActions } from "@/lib/constants";
 import { useAttendance } from "@/hooks/use-attendance";
+import { formatQuickActionCheckInDescription } from "@/lib/workspace-identity";
 import { cn, formatDurationFromSeconds, formatTime } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,29 +31,47 @@ const secondaryActions = quickActions.filter(
 export function QuickActionSheet({
   open,
   onOpenChange,
+  firstName,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  firstName?: string | null;
 }) {
   const router = useRouter();
-  const { state, elapsedSeconds, isCheckingIn, checkIn, checkOut } = useAttendance();
+  const {
+    state,
+    elapsedSeconds,
+    isCheckingIn,
+    isCheckingOut,
+    checkIn,
+    checkOut,
+  } = useAttendance();
   const isWorking = state.status === "working";
 
   const handlePrimary = async () => {
-    if (isWorking) {
-      checkOut();
-      onOpenChange(false);
-      toast.success("Checked out. Great work today!", {
-        description: "Your hours have been saved to this week's timesheet.",
-      });
-      return;
-    }
+    try {
+      if (isWorking) {
+        await checkOut();
+        onOpenChange(false);
+        toast.success("Web check-out recorded", {
+          description: "Your shift has been saved to your attendance log.",
+        });
+        router.refresh();
+        return;
+      }
 
-    await checkIn("face");
-    onOpenChange(false);
-    toast.success("You're checked in", {
-      description: "Face ID verified · Have a brilliant day, Dhanush.",
-    });
+      await checkIn();
+      onOpenChange(false);
+      toast.success("Web check-in recorded", {
+        description: formatQuickActionCheckInDescription(firstName),
+      });
+      router.refresh();
+    } catch (error) {
+      toast.error(isWorking ? "Check-out failed" : "Check-in failed", {
+        description:
+          error instanceof Error ? error.message : "Please try again.",
+      });
+    }
   };
 
   const handleAction = (action: (typeof quickActions)[number]) => {
@@ -101,8 +120,8 @@ export function QuickActionSheet({
                 </p>
                 <p className="mt-0.5 text-[12px] text-muted-foreground">
                   {isWorking && state.checkInAt
-                    ? `Checked in at ${formatTime(state.checkInAt)} · Face ID`
-                    : "Face ID · secure · takes 2 seconds"}
+                    ? `Checked in at ${formatTime(state.checkInAt)} · Web check-in`
+                    : "Web check-in · server-timestamped"}
                 </p>
               </div>
               {isWorking ? (
@@ -117,8 +136,9 @@ export function QuickActionSheet({
               ) : null}
             </div>
             <Button
-              onClick={handlePrimary}
-              loading={isCheckingIn}
+              onClick={() => void handlePrimary()}
+              loading={isWorking ? isCheckingOut : isCheckingIn}
+              disabled={isCheckingIn || isCheckingOut}
               variant={isWorking ? "outline" : "gradient"}
               className={cn(
                 "relative mt-3.5 w-full",
@@ -128,12 +148,12 @@ export function QuickActionSheet({
               {isWorking ? (
                 <>
                   <LogOut className="size-4" />
-                  Check out
+                  Web check-out
                 </>
               ) : (
                 <>
                   <Check className="size-4" />
-                  Check in with Face ID
+                  Web check-in
                 </>
               )}
             </Button>

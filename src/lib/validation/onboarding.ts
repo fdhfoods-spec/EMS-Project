@@ -1,12 +1,6 @@
 import { z } from "zod";
 
-export const departmentSchema = z.enum([
-  "Engineering",
-  "Design",
-  "Product",
-  "Marketing",
-  "People",
-]);
+export const departmentSchema = z.string().trim().min(1).max(120);
 
 export const employeeRoleSchema = z.enum(["admin", "manager", "employee"]);
 
@@ -73,17 +67,65 @@ export const onboardingDraftSaveSchema = z.object({
   welcomeEmailMessage: z.string().trim().max(10_000).default(""),
 });
 
-export const onboardingStatusUpdateSchema = z.object({
-  status: onboardingStatusSchema,
-});
+export const onboardingStatusUpdateSchema = z
+  .object({
+    status: onboardingStatusSchema,
+  })
+  .strict();
 
-export const welcomeEmailSchema = z.object({
-  subject: z.string().trim().min(3).max(200),
-  message: z.string().trim().min(20).max(10_000),
-});
+export const onboardingUuidParamSchema = z
+  .string()
+  .uuid("Invalid onboarding ID.");
 
-export const inviteSchema = z.object({
-  redirectTo: z.string().trim().max(2048).optional(),
-});
+/**
+ * Strict employee self-service onboarding schema.
+ * Strictly rejects HR-controlled fields (employeeId, role, department, designation,
+ * employmentStatus, accountStatus, status, email, managerId, etc.).
+ */
+export const employeeOnboardingSelfUpdateSchema = z
+  .object({
+    firstName: z
+      .string()
+      .trim()
+      .min(1, "First name is required.")
+      .max(80, "First name must be 80 characters or fewer."),
+    lastName: z
+      .string()
+      .trim()
+      .min(1, "Last name is required.")
+      .max(80, "Last name must be 80 characters or fewer."),
+    phone: z
+      .string()
+      .trim()
+      .min(7, "Enter a valid phone number.")
+      .max(40, "Phone number must be 40 characters or fewer."),
+    location: z
+      .string()
+      .trim()
+      .min(2, "Work location is required.")
+      .max(120, "Location must be 120 characters or fewer."),
+    bio: z
+      .string()
+      .trim()
+      .min(5, "Please add a brief introduction (at least 5 characters).")
+      .max(500, "Bio must be 500 characters or fewer."),
+  })
+  .strict();
+
+export const welcomeEmailSchema = z
+  .object({
+    subject: z.string().trim().min(3).max(200),
+    message: z.string().trim().min(20).max(10_000),
+  })
+  .strict();
+
+export const inviteSchema = z
+  .object({
+    redirectTo: z.string().trim().max(2048).optional(),
+  })
+  .strict();
 
 export type OnboardingDraftPayload = z.infer<typeof onboardingDraftSchema>;
+export type EmployeeOnboardingSelfUpdateInput = z.infer<
+  typeof employeeOnboardingSelfUpdateSchema
+>;

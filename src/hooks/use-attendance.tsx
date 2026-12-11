@@ -10,169 +10,274 @@ import {
   useState,
 } from "react";
 
-import { todayAttendance } from "@/lib/mock-data/attendance";
-import { secondsBetween } from "@/lib/utils";
 import type {
-  AttendanceActionState,
-  AttendanceStatus,
-  VerificationMethod,
-} from "@/types";
+  AttendanceLogRecord,
+  AttendanceSummaryMetrics,
+} from "@/lib/attendance-utils";
+import type { AttendanceWorkMode } from "@/lib/validation/attendance";
+import { secondsBetween } from "@/lib/utils";
 
-const STORAGE_KEY = "orbit:attendance:demo:v1";
+export interface LiveAttendanceState {
+  status: "not-checked-in" | "working" | "checked-out";
+  checkInAt: string | null;
+  checkOutAt: string | null;
+  workMode: AttendanceWorkMode;
+  workDate: string | null;
+}
+
+interface AttendanceApiPayload {
+  activeSession: AttendanceLogRecord | null;
+  latestCompletedToday: AttendanceLogRecord | null;
+  history: AttendanceLogRecord[];
+  summary: AttendanceSummaryMetrics;
+  defaultWorkMode: AttendanceWorkMode;
+  error?: string;
+}
 
 interface AttendanceContextValue {
-  state: AttendanceActionState;
+  state: LiveAttendanceState;
+  activeSession: AttendanceLogRecord | null;
+  latestCompletedToday: AttendanceLogRecord | null;
+  history: AttendanceLogRecord[];
+  summary: AttendanceSummaryMetrics | null;
+  defaultWorkMode: AttendanceWorkMode;
   isReady: boolean;
+  isLoading: boolean;
   isCheckingIn: boolean;
+  isCheckingOut: boolean;
+  error: string | null;
   elapsedSeconds: number;
   workedMinutes: number;
-  checkIn: (method?: VerificationMethod) => Promise<void>;
-  checkOut: () => void;
-  reset: () => void;
+  refresh: () => Promise<void>;
+  checkIn: (workMode?: AttendanceWorkMode, notes?: string) => Promise<void>;
+  checkOut: (notes?: string) => Promise<void>;
 }
 
 const AttendanceContext = createContext<AttendanceContextValue | null>(null);
 
-function createSeedState(): AttendanceActionState {
-  const rawCheckIn = todayAttendance.checkInAt;
-  const isFuture = rawCheckIn ? new Date(rawCheckIn).getTime() > Date.now() : false;
-  const fallbackCheckIn = new Date(
-    Date.now() - (4 * 3600 + 32 * 60 + 18) * 1000,
-  ).toISOString();
-
-  return {
-    status: "working",
-    checkInAt: isFuture || !rawCheckIn ? fallbackCheckIn : rawCheckIn,
-    checkOutAt: null,
-    method: (todayAttendance.method ?? "face") as VerificationMethod,
-    workMode: todayAttendance.workMode,
-  };
-}
-
-function createEmptyState(): AttendanceActionState {
-  return {
-    status: "not-checked-in",
-    checkInAt: null,
-    checkOutAt: null,
-    method: "face",
-    workMode: "hybrid",
-  };
-}
-
-function isAttendanceState(value: unknown): value is AttendanceActionState {
-  if (!value || typeof value !== "object") return false;
-  const candidate = value as AttendanceActionState;
-  const statuses: AttendanceStatus[] = [
-    "not-checked-in",
-    "working",
-    "on-break",
-    "checked-out",
-    "on-leave",
-    "holiday",
-  ];
-  return statuses.includes(candidate.status);
-}
-
 export function AttendanceProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<AttendanceActionState>(createSeedState);
+  const [activeSession, setActiveSession] =
+    useState<AttendanceLogRecord | null>(null);
+  const [latestCompletedToday, setLatestCompletedToday] =
+    useState<AttendanceLogRecord | null>(null);
+  const [history, setHistory] = useState<AttendanceLogRecord[]>([]);
+  const [summary, setSummary] = useState<AttendanceSummaryMetrics | null>(null);
+  const [defaultWorkMode, setDefaultWorkMode] =
+    useState<AttendanceWorkMode>("office");
   const [isReady, setIsReady] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [isCheckingIn, setIsCheckingIn] = useState(false);
+  const [isCheckingOut, setIsCheckingOut] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const checkInTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
+  const mutationInFlightRef = useRef(false);
+
+  const refresh = useCallback(async () => {
+    setIsLoading(true);
     try {
-      const stored = window.sessionStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        const parsed: unknown = JSON.parse(stored);
-        if (isAttendanceState(parsed)) {
-          setState(parsed);
-        }
+      const response = await fetch("/api/attendance/me?days=30&limit=30", {
+        cache: "no-store",
+      });
+      const payload = (await response.json().catch(() => ({}))) as Partial<
+        AttendanceApiPayload
+      >;
+
+      if (response.status === 401) {
+        // Not authenticated (e.g., on auth routes)
+        setActiveSession(null);
+        setLatestCompletedToday(null);
+        setHistory([]);
+        setSummary(null);
+        setError(null);
+        return;
       }
+
+      if (!response.ok) {
+        setError(
+          payload.error ?? "Could not load your attendance status right now.",
+        );
+        return;
+      }
+
+      setActiveSession(payload.activeSession ?? null);
+      setLatestCompletedToday(payload.latestCompletedToday ?? null);
+      setHistory(Array.isArray(payload.history) ? payload.history : []);
+      setSummary(payload.summary ?? null);
+      if (payload.defaultWorkMode) {
+        setDefaultWorkMode(payload.defaultWorkMode);
+      }
+      setError(null);
     } catch {
-      // Session storage can be unavailable; the in-memory seed still works.
+      setError("Could not reach the attendance service.");
+    } finally {
+      setIsLoading(false);
+      setIsReady(true);
     }
-    setIsReady(true);
   }, []);
 
   useEffect(() => {
-    if (!isReady) return;
-    try {
-      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore storage quota / privacy mode failures.
-    }
-  }, [state, isReady]);
+    void refresh();
+  }, [refresh]);
 
   useEffect(() => {
-    if (state.status !== "working") return;
+    if (!activeSession) return;
     setNow(Date.now());
     const interval = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(interval);
-  }, [state.status]);
+  }, [activeSession]);
 
-  useEffect(() => {
-    return () => {
-      if (checkInTimeout.current) clearTimeout(checkInTimeout.current);
-    };
-  }, []);
+  const checkIn = useCallback(
+    async (workMode?: AttendanceWorkMode, notes?: string) => {
+      if (mutationInFlightRef.current) return;
+      mutationInFlightRef.current = true;
+      setIsCheckingIn(true);
+      setError(null);
 
-  const checkIn = useCallback((method: VerificationMethod = "face") => {
-    setIsCheckingIn(true);
-    return new Promise<void>((resolve) => {
-      checkInTimeout.current = setTimeout(() => {
-        setState({
-          status: "working",
-          checkInAt: new Date().toISOString(),
-          checkOutAt: null,
-          method,
-          workMode: "hybrid",
+      try {
+        const response = await fetch("/api/attendance/check-in", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(workMode ? { workMode } : {}),
+            ...(notes?.trim() ? { notes: notes.trim() } : {}),
+          }),
         });
-        setIsCheckingIn(false);
+        const payload = (await response.json().catch(() => ({}))) as {
+          session?: AttendanceLogRecord;
+          error?: string;
+        };
+
+        if (!response.ok || !payload.session) {
+          const message =
+            payload.error ?? "Could not record your web check-in.";
+          setError(message);
+          throw new Error(message);
+        }
+
+        setActiveSession(payload.session);
         setNow(Date.now());
-        resolve();
-      }, 1100);
-    });
-  }, []);
+        await refresh();
+      } finally {
+        mutationInFlightRef.current = false;
+        setIsCheckingIn(false);
+      }
+    },
+    [refresh],
+  );
 
-  const checkOut = useCallback(() => {
-    setState((previous) => {
-      if (!previous.checkInAt) return previous;
+  const checkOut = useCallback(
+    async (notes?: string) => {
+      if (mutationInFlightRef.current) return;
+      mutationInFlightRef.current = true;
+      setIsCheckingOut(true);
+      setError(null);
+
+      try {
+        const response = await fetch("/api/attendance/check-out", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(notes?.trim() ? { notes: notes.trim() } : {}),
+          }),
+        });
+        const payload = (await response.json().catch(() => ({}))) as {
+          session?: AttendanceLogRecord;
+          error?: string;
+        };
+
+        if (!response.ok || !payload.session) {
+          const message =
+            payload.error ?? "Could not record your web check-out.";
+          setError(message);
+          throw new Error(message);
+        }
+
+        setActiveSession(null);
+        setLatestCompletedToday(payload.session);
+        await refresh();
+      } finally {
+        mutationInFlightRef.current = false;
+        setIsCheckingOut(false);
+      }
+    },
+    [refresh],
+  );
+
+  const state = useMemo<LiveAttendanceState>(() => {
+    if (activeSession) {
       return {
-        ...previous,
-        status: "checked-out",
-        checkOutAt: new Date().toISOString(),
+        status: "working",
+        checkInAt: activeSession.checkInAt,
+        checkOutAt: null,
+        workMode: activeSession.workMode,
+        workDate: activeSession.workDate,
       };
-    });
-  }, []);
-
-  const reset = useCallback(() => {
-    setState(createEmptyState());
-  }, []);
+    }
+    if (latestCompletedToday) {
+      return {
+        status: "checked-out",
+        checkInAt: latestCompletedToday.checkInAt,
+        checkOutAt: latestCompletedToday.checkOutAt,
+        workMode: latestCompletedToday.workMode,
+        workDate: latestCompletedToday.workDate,
+      };
+    }
+    return {
+      status: "not-checked-in",
+      checkInAt: null,
+      checkOutAt: null,
+      workMode: defaultWorkMode,
+      workDate: summary?.todayWorkDate ?? null,
+    };
+  }, [activeSession, latestCompletedToday, defaultWorkMode, summary?.todayWorkDate]);
 
   const elapsedSeconds = useMemo(() => {
-    if (!state.checkInAt) return 0;
-    if (state.status === "working") {
+    if (state.status === "working" && state.checkInAt) {
       return secondsBetween(state.checkInAt, new Date(now));
     }
-    if (state.status === "checked-out" && state.checkOutAt) {
+    if (state.status === "checked-out" && state.checkInAt && state.checkOutAt) {
       return secondsBetween(state.checkInAt, state.checkOutAt);
     }
     return 0;
-  }, [state.checkInAt, state.checkOutAt, state.status, now]);
+  }, [state.status, state.checkInAt, state.checkOutAt, now]);
 
   const value = useMemo<AttendanceContextValue>(
     () => ({
       state,
+      activeSession,
+      latestCompletedToday,
+      history,
+      summary,
+      defaultWorkMode,
       isReady,
+      isLoading,
       isCheckingIn,
+      isCheckingOut,
+      error,
       elapsedSeconds,
       workedMinutes: Math.floor(elapsedSeconds / 60),
+      refresh,
       checkIn,
       checkOut,
-      reset,
     }),
-    [state, isReady, isCheckingIn, elapsedSeconds, checkIn, checkOut, reset],
+    [
+      state,
+      activeSession,
+      latestCompletedToday,
+      history,
+      summary,
+      defaultWorkMode,
+      isReady,
+      isLoading,
+      isCheckingIn,
+      isCheckingOut,
+      error,
+      elapsedSeconds,
+      refresh,
+      checkIn,
+      checkOut,
+    ],
   );
 
   return (

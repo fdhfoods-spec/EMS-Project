@@ -124,7 +124,7 @@ export function LoginForm() {
       const { error } = await supabase.auth.resetPasswordForEmail(
         email.trim(),
         {
-          redirectTo: `${window.location.origin}/auth/callback?next=/auth/set-password`,
+          redirectTo: `${window.location.origin}/auth/callback?next=/set-password`,
         },
       );
       if (error) {

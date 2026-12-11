@@ -32,7 +32,7 @@ export default async function OfferResponsePage({
   return (
     <OfferResponse
       token={token}
-      mode={configured ? "supabase" : "demo"}
+      mode="supabase"
       initialEmployee={initialEmployee}
     />
   );

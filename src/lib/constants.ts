@@ -1,6 +1,8 @@
 import {
   Bell,
+  CalendarClock,
   CalendarDays,
+  ClipboardCheck,
   Clock3,
   Fingerprint,
   Globe2,
@@ -17,6 +19,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trophy,
+  UserPlus,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -54,6 +57,12 @@ export const primaryNav: NavItem[] = [
     description: "Check-ins & hours",
   },
   {
+    label: "Leave",
+    href: "/leave",
+    icon: CalendarDays,
+    description: "Time off & balances",
+  },
+  {
     label: "Challenges",
     href: "/challenges",
     icon: Trophy,
@@ -75,6 +84,12 @@ export const primaryNav: NavItem[] = [
 
 export const secondaryNav: NavItem[] = [
   {
+    label: "Onboarding",
+    href: "/onboarding",
+    icon: ClipboardCheck,
+    description: "Your onboarding checklist",
+  },
+  {
     label: "Digital ID",
     href: "/digital-id",
     icon: IdCard,
@@ -91,6 +106,20 @@ export const secondaryNav: NavItem[] = [
     href: "/admin",
     icon: ShieldCheck,
     description: "People analytics",
+    badge: "Admin",
+  },
+  {
+    label: "Onboarding admin",
+    href: "/admin/onboarding",
+    icon: UserPlus,
+    description: "Hires & checklists",
+    badge: "Admin",
+  },
+  {
+    label: "Leave admin",
+    href: "/admin/leave",
+    icon: CalendarClock,
+    description: "Approvals & balances",
     badge: "Admin",
   },
 ];
@@ -117,8 +146,8 @@ export interface QuickAction {
 export const quickActions: QuickAction[] = [
   {
     id: "check-in",
-    label: "Smart check-in",
-    description: "Face ID · 2 seconds",
+    label: "Web check-in",
+    description: "Server-timestamped",
     icon: Fingerprint,
     highlight: true,
   },
@@ -138,8 +167,9 @@ export const quickActions: QuickAction[] = [
   {
     id: "leave",
     label: "Request time off",
-    description: "2 days available",
+    description: "Balances & requests",
     icon: CalendarDays,
+    href: "/leave",
   },
   {
     id: "digital-id",
@@ -250,6 +280,12 @@ export const commandMenuGroups = [
         description: "Smart attendance",
         href: "/attendance",
         icon: Clock3,
+      },
+      {
+        label: "Request time off",
+        description: "Submit & track leave",
+        href: "/leave",
+        icon: CalendarDays,
       },
       {
         label: "Browse challenges",

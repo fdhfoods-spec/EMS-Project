@@ -1,21 +1,28 @@
 ﻿import { NextResponse } from "next/server";
+
 import { handleRouteError } from "@/lib/server/api";
 import { requireAdmin } from "@/lib/server/auth";
-import { employeeCreateSchema } from "@/lib/validation/employee";
+import {
+  employeeCreateSchema,
+  employeeListQuerySchema,
+} from "@/lib/validation/employee";
 import { createEmployee, listEmployees } from "@/lib/server/employees";
 
 export async function GET(request: Request) {
   try {
     await requireAdmin();
     const url = new URL(request.url);
-    const result = await listEmployees({
+    const params = employeeListQuerySchema.parse({
       q: url.searchParams.get("q") ?? undefined,
       departmentId: url.searchParams.get("departmentId") ?? undefined,
       designationId: url.searchParams.get("designationId") ?? undefined,
       status: url.searchParams.get("status") ?? undefined,
-      limit: Number(url.searchParams.get("limit") ?? 25),
-      offset: Number(url.searchParams.get("offset") ?? 0),
+      accountStatus: url.searchParams.get("accountStatus") ?? undefined,
+      includeArchived: url.searchParams.get("includeArchived") ?? undefined,
+      limit: url.searchParams.get("limit") ?? undefined,
+      offset: url.searchParams.get("offset") ?? undefined,
     });
+    const result = await listEmployees(params);
     return NextResponse.json(result);
   } catch (error) {
     return handleRouteError(error);

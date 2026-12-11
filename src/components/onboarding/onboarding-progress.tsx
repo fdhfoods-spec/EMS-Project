@@ -9,12 +9,22 @@ import type { OnboardingStatus } from "@/types/onboarding";
 
 export function OnboardingProgress({
   status,
+  accountActivated,
+  accountInvited,
+  accountStatus,
   className,
 }: {
   status: OnboardingStatus;
+  accountActivated?: boolean;
+  accountInvited?: boolean;
+  accountStatus?: "pending" | "invited" | "active" | "disabled" | "unprovisioned";
   className?: string;
 }) {
-  const progress = getOnboardingProgress(status);
+  const progress = getOnboardingProgress(status, {
+    accountActivated,
+    accountInvited,
+    accountStatus,
+  });
 
   return (
     <div className={cn("w-full", className)}>
@@ -183,12 +193,22 @@ export function OnboardingProgress({
 
 export function OnboardingMiniProgress({
   status,
+  accountActivated,
+  accountInvited,
+  accountStatus,
   className,
 }: {
   status: OnboardingStatus;
+  accountActivated?: boolean;
+  accountInvited?: boolean;
+  accountStatus?: "pending" | "invited" | "active" | "disabled" | "unprovisioned";
   className?: string;
 }) {
-  const progress = getOnboardingProgress(status);
+  const progress = getOnboardingProgress(status, {
+    accountActivated,
+    accountInvited,
+    accountStatus,
+  });
 
   return (
     <div className={cn("w-full", className)}>

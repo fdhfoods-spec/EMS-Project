@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import type { User } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
 
@@ -20,6 +21,9 @@ export interface AuthenticatedProfile {
     employeeId: string | null;
     department: string | null;
     designation: string | null;
+    location: string | null;
+    workMode: string | null;
+    employmentStatus: string | null;
     role: AppRole;
   };
 }
@@ -28,8 +32,11 @@ async function getProfileByUserId(userId: string) {
   const supabase = await createSupabaseServerClient();
   const { data: profile, error } = await supabase
     .from("profiles")
-    .select("id,email,first_name,last_name,employee_id,department,designation,role")
-    .eq("id", userId)
+    .select(
+      "id,auth_user_id,email,first_name,last_name,employee_id,department,designation,location,work_mode,role,employment_status,account_status",
+    )
+    .or(`auth_user_id.eq.${userId},id.eq.${userId}`)
+    .limit(1)
     .maybeSingle();
 
   if (error) throw error;
@@ -59,6 +66,13 @@ export async function requireAuthenticatedProfile(): Promise<AuthenticatedProfil
     throw new ApiError(403, "Profile not found.");
   }
 
+  if (
+    profile.employment_status === "archived" ||
+    profile.account_status === "disabled"
+  ) {
+    throw new ApiError(403, "Account is inactive or disabled.");
+  }
+
   const role = (profile.role ?? "employee") as AppRole;
   return {
     user,
@@ -71,6 +85,9 @@ export async function requireAuthenticatedProfile(): Promise<AuthenticatedProfil
       employeeId: profile.employee_id ?? null,
       department: profile.department ?? null,
       designation: profile.designation ?? null,
+      location: profile.location ?? null,
+      workMode: profile.work_mode ?? null,
+      employmentStatus: profile.employment_status ?? null,
       role,
     },
   };
@@ -88,7 +105,7 @@ export async function requireAdmin(): Promise<AuthenticatedProfile> {
   return auth;
 }
 
-export async function requireWorkspacePageAccess() {
+export const requireWorkspacePageAccess = cache(async () => {
   if (!isSupabaseConfigured()) return null;
   const supabase = await createSupabaseServerClient();
   const {
@@ -98,6 +115,12 @@ export async function requireWorkspacePageAccess() {
 
   const profile = await getProfileByUserId(user.id);
   if (!profile) redirect("/login");
+  if (
+    profile.employment_status === "archived" ||
+    profile.account_status === "disabled"
+  ) {
+    redirect("/login?error=account_disabled");
+  }
 
   const role = (profile.role ?? "employee") as AppRole;
   return {
@@ -111,10 +134,13 @@ export async function requireWorkspacePageAccess() {
       employeeId: profile.employee_id ?? null,
       department: profile.department ?? null,
       designation: profile.designation ?? null,
+      location: profile.location ?? null,
+      workMode: profile.work_mode ?? null,
+      employmentStatus: profile.employment_status ?? null,
       role,
     },
   } satisfies AuthenticatedProfile;
-}
+});
 
 export async function requireAdminPageAccess(): Promise<User | null> {
   const auth = await requireWorkspacePageAccess();

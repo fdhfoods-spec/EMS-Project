@@ -52,6 +52,11 @@ export interface OnboardingEmployee {
   managerId: string;
   managerName?: string;
   accountInvited?: boolean;
+  accountActivated?: boolean;
+  accountStatus?: "pending" | "invited" | "active" | "disabled" | "unprovisioned";
+  offerEmailStatus?: EmailDispatchStatus | null;
+  welcomeEmailStatus?: EmailDispatchStatus | null;
+  inviteEmailStatus?: EmailDispatchStatus | null;
   status: OnboardingStatus;
   offer: OnboardingOffer;
   welcome: OnboardingWelcomeEmail;
@@ -82,7 +87,7 @@ export type OfferLetterEmployee = PublicOfferEmployee &
     Pick<OnboardingEmployee, "personalEmail" | "employeeId" | "managerId">
   >;
 
-export type OnboardingMode = "demo" | "supabase";
+export type OnboardingMode = "supabase";
 
 export type EmailDispatchStatus = "sent" | "failed" | "preview";
 

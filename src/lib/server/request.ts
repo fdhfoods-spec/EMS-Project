@@ -1,7 +1,7 @@
 import { ApiError } from "@/lib/server/api";
 
-const APPROVED_AUTH_PATHS = new Set(["/auth/set-password", "/auth/callback"]);
-const APPROVED_CALLBACK_NEXT_PATHS = new Set(["/auth/set-password"]);
+const APPROVED_AUTH_PATHS = new Set(["/set-password", "/auth/callback"]);
+const APPROVED_CALLBACK_NEXT_PATHS = new Set(["/set-password"]);
 
 export function getAppUrl(request: Request) {
   const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
@@ -23,7 +23,7 @@ export function resolveInviteRedirect(request: Request, redirectTo?: string) {
     throw new ApiError(500, "NEXT_PUBLIC_APP_URL is not a valid URL.");
   }
 
-  const fallback = `${appOrigin}/auth/set-password`;
+  const fallback = `${appOrigin}/auth/callback?next=/set-password`;
   if (!redirectTo) return fallback;
 
   let target: URL;
@@ -59,7 +59,7 @@ export function resolveInviteRedirect(request: Request, redirectTo?: string) {
     }
   }
 
-  if (target.pathname === "/auth/set-password" && target.search) {
+  if (target.pathname === "/set-password" && target.search) {
     throw new ApiError(400, "Invitation redirect URL is not allowed.");
   }
 

@@ -15,22 +15,30 @@ import { UserMenu } from "@/components/layout/user-menu";
 import type { AppAuth } from "@/components/layout/types";
 
 function AttendanceChip() {
-  const { state, workedMinutes } = useAttendance();
+  const { state, workedMinutes, isLoading, isReady } = useAttendance();
   const isWorking = state.status === "working";
+  const isCheckedOut = state.status === "checked-out";
 
   return (
     <Link
       href="/attendance"
       className="mr-1 hidden items-center gap-2 rounded-full border border-border/70 bg-card/60 px-3 py-1.5 text-[11px] font-semibold text-muted-foreground shadow-sm transition-colors hover:border-primary/25 hover:text-foreground xl:flex"
     >
-      <StatusDot tone={isWorking ? "success" : "muted"} pulse={isWorking} />
-      {isWorking ? (
+      <StatusDot
+        tone={isWorking ? "success" : isCheckedOut ? "info" : "muted"}
+        pulse={isWorking}
+      />
+      {!isReady && isLoading ? (
+        "Syncing…"
+      ) : isWorking ? (
         <>
           Working
           <span className="text-foreground/80">
             · {formatMinutesAsHours(workedMinutes)}
           </span>
         </>
+      ) : isCheckedOut ? (
+        "Checked out"
       ) : (
         "Not checked in"
       )}

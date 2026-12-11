@@ -32,7 +32,6 @@ import type { OnboardingMode, PublicOfferEmployee } from "@/types/onboarding";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
@@ -161,7 +160,7 @@ function DetailRow({
 
 export function OfferResponse({
   token,
-  mode = "demo",
+  mode = "supabase",
   initialEmployee,
   preview = false,
 }: {
@@ -170,7 +169,7 @@ export function OfferResponse({
   initialEmployee?: PublicOfferEmployee | null;
   preview?: boolean;
 }) {
-  const { onboardings, ready, acceptOffer, declineOffer } = useOnboarding();
+  const { acceptOffer, declineOffer } = useOnboarding();
   const [acceptOpen, setAcceptOpen] = useState(false);
   const [declineOpen, setDeclineOpen] = useState(false);
   const [celebrate, setCelebrate] = useState(false);
@@ -179,20 +178,8 @@ export function OfferResponse({
     initialEmployee ?? null,
   );
 
-  const employee =
-    mode === "supabase"
-      ? liveEmployee
-      : onboardings.find((item) => item.token === token);
-
-  if (mode === "demo" && !ready) {
-    return (
-      <div className="mx-auto max-w-3xl space-y-4 py-10">
-        <Skeleton className="h-10 w-48" />
-        <Skeleton className="h-64 rounded-3xl" />
-        <Skeleton className="h-40 rounded-3xl" />
-      </div>
-    );
-  }
+  void mode;
+  const employee = liveEmployee;
 
   if (!employee) {
     return (

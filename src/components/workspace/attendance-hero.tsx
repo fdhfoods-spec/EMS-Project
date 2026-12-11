@@ -1,19 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  AlertCircle,
   ArrowRight,
+  Building2,
   CheckCircle2,
   Clock3,
-  Coffee,
+  Globe2,
+  Home,
+  Laptop,
+  Loader2,
   LogOut,
   MapPin,
-  MoreHorizontal,
-  RotateCcw,
-  ScanFace,
-  ShieldCheck,
+  RefreshCw,
   TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -23,70 +26,85 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { StatusDot } from "@/components/ui/status-dot";
 import { ProgressRing } from "@/components/shared/progress-ring";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  verificationMethods,
-} from "@/lib/constants";
 import { useAttendance } from "@/hooks/use-attendance";
+import type { AttendanceWorkMode } from "@/lib/validation/attendance";
+import {
+  formatAttendanceWrapUpHeadline,
+  type WorkspaceIdentity,
+} from "@/lib/workspace-identity";
 import {
   cn,
   formatDurationFromSeconds,
   formatMinutesAsHours,
   formatTime,
 } from "@/lib/utils";
-import type { VerificationMethod } from "@/types";
 
 const DAILY_GOAL_SECONDS = 8 * 60 * 60;
 
-function Burst() {
-  return (
-    <div className="pointer-events-none absolute inset-0 z-20">
-      {Array.from({ length: 12 }).map((_, index) => {
-        const angle = (Math.PI * 2 * index) / 12;
-        return (
-          <motion.span
-            key={index}
-            initial={{ opacity: 1, scale: 1, x: 0, y: 0 }}
-            animate={{
-              opacity: 0,
-              scale: 0.2,
-              x: Math.cos(angle) * (80 + (index % 3) * 18),
-              y: Math.sin(angle) * (80 + (index % 3) * 18),
-            }}
-            transition={{ duration: 1.15, ease: [0.22, 1, 0.36, 1] }}
-            className={cn(
-              "absolute left-1/2 top-1/2 size-1.5 rounded-full",
-              index % 3 === 0
-                ? "bg-primary"
-                : index % 3 === 1
-                  ? "bg-success"
-                  : "bg-info",
-            )}
-          />
-        );
-      })}
-    </div>
-  );
+const WORK_MODE_OPTIONS: Array<{
+  id: AttendanceWorkMode;
+  label: string;
+  description: string;
+  icon: typeof Building2;
+}> = [
+  {
+    id: "office",
+    label: "In office",
+    description: "Working on-site",
+    icon: Building2,
+  },
+  {
+    id: "hybrid",
+    label: "Hybrid",
+    description: "Split office & remote",
+    icon: Laptop,
+  },
+  {
+    id: "remote",
+    label: "Remote",
+    description: "Working remotely",
+    icon: Home,
+  },
+];
+
+function formatWorkModeLabel(mode: AttendanceWorkMode): string {
+  switch (mode) {
+    case "office":
+      return "In office";
+    case "remote":
+      return "Remote";
+    case "hybrid":
+      return "Hybrid";
+  }
 }
 
-export function AttendanceHero() {
+export function AttendanceHero({
+  identity,
+}: {
+  identity: WorkspaceIdentity;
+}) {
+  const router = useRouter();
   const {
     state,
+    summary,
+    defaultWorkMode,
     isReady,
+    isLoading,
     isCheckingIn,
+    isCheckingOut,
+    error,
     elapsedSeconds,
+    refresh,
     checkIn,
     checkOut,
-    reset,
   } = useAttendance();
-  const [method, setMethod] = useState<VerificationMethod>("face");
-  const [justCheckedIn, setJustCheckedIn] = useState(false);
+
+  const [selectedWorkMode, setSelectedWorkMode] =
+    useState<AttendanceWorkMode>(defaultWorkMode);
+
+  useEffect(() => {
+    setSelectedWorkMode(defaultWorkMode);
+  }, [defaultWorkMode]);
 
   const isWorking = state.status === "working";
   const isCheckedOut = state.status === "checked-out";
@@ -94,26 +112,35 @@ export function AttendanceHero() {
     100,
     Math.round((elapsedSeconds / DAILY_GOAL_SECONDS) * 100),
   );
-  const activeMethod =
-    verificationMethods.find((item) => item.id === state.method) ??
-    verificationMethods[0];
 
   const handleCheckIn = async () => {
-    await checkIn(method);
-    setJustCheckedIn(true);
-    window.setTimeout(() => setJustCheckedIn(false), 1500);
-    toast.success("You're checked in", {
-      description: "Face ID verified · Your day is officially in motion.",
-    });
+    try {
+      await checkIn(selectedWorkMode);
+      toast.success("Web check-in recorded", {
+        description: `Checked in (${formatWorkModeLabel(selectedWorkMode)}) · Timestamp saved to Supabase.`,
+      });
+      router.refresh();
+    } catch (err) {
+      toast.error("Check-in failed", {
+        description:
+          err instanceof Error ? err.message : "Could not record check-in.",
+      });
+    }
   };
 
-  const handleCheckOut = () => {
-    checkOut();
-    toast.success("Checked out", {
-      description: `You worked ${formatMinutesAsHours(
-        Math.max(1, Math.floor(elapsedSeconds / 60)),
-      )} today. Go recharge.`,
-    });
+  const handleCheckOut = async () => {
+    try {
+      await checkOut();
+      toast.success("Web check-out recorded", {
+        description: "Your shift duration has been saved to your attendance log.",
+      });
+      router.refresh();
+    } catch (err) {
+      toast.error("Check-out failed", {
+        description:
+          err instanceof Error ? err.message : "Could not record check-out.",
+      });
+    }
   };
 
   return (
@@ -127,18 +154,23 @@ export function AttendanceHero() {
           <div className="flex items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="soft" size="lg" className="backdrop-blur">
-                <ShieldCheck className="size-3.5" />
-                Smart attendance
+                <Globe2 className="size-3.5" />
+                Web attendance
               </Badge>
-              {isWorking ? (
+              {!isReady && isLoading ? (
+                <Badge variant="outline-muted" size="lg">
+                  <Loader2 className="size-3 animate-spin" />
+                  Syncing
+                </Badge>
+              ) : isWorking ? (
                 <Badge variant="success" size="lg">
                   <StatusDot tone="success" pulse />
-                  Live
+                  Checked in
                 </Badge>
               ) : isCheckedOut ? (
                 <Badge variant="info" size="lg">
                   <CheckCircle2 className="size-3.5" />
-                  Day complete
+                  Checked out
                 </Badge>
               ) : (
                 <Badge variant="outline-muted" size="lg">
@@ -148,44 +180,65 @@ export function AttendanceHero() {
               )}
             </div>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="shrink-0 rounded-full"
-                  aria-label="Attendance options"
-                >
-                  <MoreHorizontal className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuItem onClick={() => reset()}>
-                  <RotateCcw />
-                  Preview check-in screen
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem asChild>
-                  <Link href="/attendance">
-                    <Clock3 />
-                    Open attendance center
-                  </Link>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="shrink-0 rounded-full"
+                aria-label="Refresh attendance status"
+                disabled={isLoading}
+                onClick={() => void refresh()}
+              >
+                <RefreshCw
+                  className={cn("size-3.5", isLoading && "animate-spin")}
+                />
+              </Button>
+              <Button
+                asChild
+                variant="ghost"
+                size="sm"
+                className="hidden h-8 rounded-full px-3 text-[11px] sm:inline-flex"
+              >
+                <Link href="/attendance">
+                  <Clock3 className="size-3.5" />
+                  History
+                </Link>
+              </Button>
+            </div>
           </div>
 
+          {error ? (
+            <div
+              role="alert"
+              className="mt-4 flex items-start gap-2.5 rounded-2xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-[12px] text-destructive"
+            >
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          ) : null}
+
           <AnimatePresence mode="wait" initial={false}>
-            {isWorking ? (
+            {!isReady && isLoading ? (
+              <motion.div
+                key="loading"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="py-8 text-sm text-muted-foreground"
+              >
+                Checking your active attendance session…
+              </motion.div>
+            ) : isWorking ? (
               <motion.div
                 key="working"
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.25 }}
               >
                 <h2 className="mt-4 flex items-center gap-2.5 text-[26px] font-bold tracking-[-0.03em] sm:text-[30px]">
-                  You&apos;re working
+                  You&apos;re checked in
                   <span className="relative flex size-2.5">
                     <span className="absolute inline-flex size-full animate-ping rounded-full bg-success opacity-60" />
                     <span className="relative inline-flex size-2.5 rounded-full bg-success" />
@@ -199,19 +252,19 @@ export function AttendanceHero() {
                   >
                     {state.checkInAt ? formatTime(state.checkInAt) : "—"}
                   </span>{" "}
-                  · {activeMethod.shortLabel} verified ·{" "}
-                  <span className="font-medium text-foreground">On time</span>
+                  · Web check-in ·{" "}
+                  <span className="font-medium text-foreground">
+                    {formatWorkModeLabel(state.workMode)}
+                  </span>
                 </p>
 
                 <div className="mt-5 flex flex-wrap items-end gap-x-4 gap-y-2">
                   <div>
                     <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground">
-                      Live working time
+                      Current shift duration
                     </p>
                     <p className="number-tabular mt-1 text-[36px] font-bold leading-none tracking-[-0.04em] sm:text-[44px]">
-                      {isReady
-                        ? formatDurationFromSeconds(elapsedSeconds)
-                        : "--:--:--"}
+                      {formatDurationFromSeconds(elapsedSeconds)}
                     </p>
                   </div>
                   <Badge
@@ -220,7 +273,7 @@ export function AttendanceHero() {
                     className="mb-1.5 bg-success-soft/80"
                   >
                     <TrendingUp className="size-3" />
-                    {goalPercent}% of daily goal
+                    {goalPercent}% of 8h benchmark
                   </Badge>
                 </div>
 
@@ -228,13 +281,16 @@ export function AttendanceHero() {
                   <motion.div
                     initial={{ width: 0 }}
                     animate={{ width: `${goalPercent}%` }}
-                    transition={{ duration: 1, ease: [0.22, 1, 0.36, 1] }}
+                    transition={{ duration: 0.8 }}
                     className="h-full rounded-full bg-[linear-gradient(90deg,hsl(var(--primary)),hsl(258_88%_64%),hsl(var(--info)))]"
                   />
                 </div>
                 <div className="mt-1.5 flex justify-between text-[10px] font-medium text-muted-foreground">
-                  <span>{formatMinutesAsHours(Math.floor(elapsedSeconds / 60))} today</span>
-                  <span>8h goal</span>
+                  <span>
+                    {formatMinutesAsHours(Math.floor(elapsedSeconds / 60))}{" "}
+                    elapsed
+                  </span>
+                  <span>8h benchmark</span>
                 </div>
 
                 <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -242,24 +298,12 @@ export function AttendanceHero() {
                     variant="gradient"
                     size="lg"
                     className="w-full sm:w-auto"
-                    onClick={handleCheckOut}
+                    onClick={() => void handleCheckOut()}
+                    loading={isCheckingOut}
+                    disabled={isCheckingOut}
                   >
-                    Check out
+                    Web check-out
                     <LogOut className="size-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="lg"
-                    className="w-full sm:w-auto"
-                    onClick={() =>
-                      toast("Break tracking is coming soon", {
-                        description: "For now, your time keeps running. Stretch anyway!",
-                        icon: <Coffee className="size-4" />,
-                      })
-                    }
-                  >
-                    <Coffee className="size-4" />
-                    Take a break
                   </Button>
                 </div>
               </motion.div>
@@ -269,26 +313,20 @@ export function AttendanceHero() {
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.25 }}
               >
                 <h2 className="mt-4 text-[26px] font-bold tracking-[-0.03em] sm:text-[30px]">
-                  That&apos;s a wrap, Dhanush.
+                  {formatAttendanceWrapUpHeadline(identity.firstName)}
                 </h2>
                 <p className="mt-1.5 text-sm text-muted-foreground">
-                  You put in{" "}
-                  <span className="font-semibold text-foreground">
-                    {formatMinutesAsHours(Math.max(1, Math.floor(elapsedSeconds / 60)))}
-                  </span>{" "}
-                  of focused work today. Nicely done.
+                  Your latest shift was recorded via web check-out.
                 </p>
 
                 <div className="mt-5 grid max-w-md grid-cols-3 gap-2">
                   {[
                     {
                       label: "Checked in",
-                      value: state.checkInAt
-                        ? formatTime(state.checkInAt)
-                        : "—",
+                      value: state.checkInAt ? formatTime(state.checkInAt) : "—",
                     },
                     {
                       label: "Checked out",
@@ -297,9 +335,9 @@ export function AttendanceHero() {
                         : "—",
                     },
                     {
-                      label: "Total",
+                      label: "Duration",
                       value: formatMinutesAsHours(
-                        Math.max(1, Math.floor(elapsedSeconds / 60)),
+                        Math.floor(elapsedSeconds / 60),
                       ),
                     },
                   ].map((item) => (
@@ -310,7 +348,10 @@ export function AttendanceHero() {
                       <p className="text-[9.5px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
                         {item.label}
                       </p>
-                      <p className="mt-1 text-[13px] font-bold" suppressHydrationWarning>
+                      <p
+                        className="mt-1 text-[13px] font-bold"
+                        suppressHydrationWarning
+                      >
                         {item.value}
                       </p>
                     </div>
@@ -322,10 +363,11 @@ export function AttendanceHero() {
                     variant="gradient"
                     size="lg"
                     className="w-full sm:w-auto"
-                    onClick={handleCheckIn}
+                    onClick={() => void handleCheckIn()}
                     loading={isCheckingIn}
+                    disabled={isCheckingIn}
                   >
-                    Check in again
+                    Start new web check-in
                     <ArrowRight className="size-4" />
                   </Button>
                   <Button
@@ -334,7 +376,7 @@ export function AttendanceHero() {
                     size="lg"
                     className="w-full sm:w-auto"
                   >
-                    <Link href="/attendance">View timesheet</Link>
+                    <Link href="/attendance">View attendance history</Link>
                   </Button>
                 </div>
               </motion.div>
@@ -344,47 +386,47 @@ export function AttendanceHero() {
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 0.25 }}
               >
                 <h2 className="mt-4 text-[26px] font-bold tracking-[-0.03em] sm:text-[30px]">
-                  Ready to start your day?
+                  Ready to start your shift?
                 </h2>
                 <p className="mt-1.5 text-sm text-muted-foreground">
-                  Pick a verification method and jump straight in.
+                  Choose your work mode and record your web check-in.
                 </p>
 
-                <div className="mt-4 grid grid-cols-2 gap-2 sm:max-w-lg">
-                  {verificationMethods.map((item) => {
-                    const Icon = item.icon;
-                    const selected = method === item.id;
+                <div className="mt-4 grid grid-cols-3 gap-2 sm:max-w-lg">
+                  {WORK_MODE_OPTIONS.map((option) => {
+                    const Icon = option.icon;
+                    const selected = selectedWorkMode === option.id;
                     return (
                       <button
-                        key={item.id}
+                        key={option.id}
                         type="button"
-                        onClick={() => setMethod(item.id)}
+                        onClick={() => setSelectedWorkMode(option.id)}
                         className={cn(
-                          "flex items-center gap-2.5 rounded-2xl border px-3 py-2.5 text-left transition-all duration-200 active:scale-[0.98]",
+                          "flex flex-col items-start gap-1.5 rounded-2xl border px-3 py-2.5 text-left transition-all duration-200 active:scale-[0.98]",
                           selected
-                            ? "border-primary/30 bg-primary-soft/60 shadow-sm"
+                            ? "border-primary/35 bg-primary-soft/60 shadow-sm"
                             : "border-border/70 bg-card/50 hover:border-border hover:bg-card",
                         )}
                       >
                         <span
                           className={cn(
-                            "grid size-8 shrink-0 place-items-center rounded-xl transition-colors",
+                            "grid size-7 shrink-0 place-items-center rounded-lg transition-colors",
                             selected
                               ? "bg-primary text-primary-foreground"
                               : "bg-secondary text-muted-foreground",
                           )}
                         >
-                          <Icon className="size-4" />
+                          <Icon className="size-3.5" />
                         </span>
                         <span className="min-w-0">
                           <span className="block truncate text-[12px] font-semibold">
-                            {item.shortLabel}
+                            {option.label}
                           </span>
-                          <span className="block truncate text-[10.5px] text-muted-foreground">
-                            {item.description}
+                          <span className="block truncate text-[10px] text-muted-foreground">
+                            {option.description}
                           </span>
                         </span>
                       </button>
@@ -397,15 +439,15 @@ export function AttendanceHero() {
                     variant="gradient"
                     size="lg"
                     className="w-full sm:w-auto"
-                    onClick={handleCheckIn}
+                    onClick={() => void handleCheckIn()}
                     loading={isCheckingIn}
+                    disabled={isCheckingIn}
                   >
-                    Check in
+                    Web check-in
                     <ArrowRight className="size-4" />
                   </Button>
                   <p className="text-[11px] text-muted-foreground">
-                    {verificationMethods.find((item) => item.id === method)?.label}{" "}
-                    · takes about 2 seconds
+                    Server-timestamped ({summary?.orgTimezone ?? "Asia/Kolkata"})
                   </p>
                 </div>
               </motion.div>
@@ -415,15 +457,15 @@ export function AttendanceHero() {
           <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border/50 pt-3.5 text-[11px] font-medium text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
               <MapPin className="size-3.5 text-info" />
-              Bengaluru HQ
+              {identity.location}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Clock3 className="size-3.5 text-primary" />
-              Hybrid · 9:00 AM – 6:00 PM
+              Profile mode: {identity.workMode}
             </span>
             <span className="ml-auto inline-flex items-center gap-1.5">
-              <span className="size-1.5 rounded-full bg-success" />
-              Geofence active
+              <Globe2 className="size-3.5 text-muted-foreground" />
+              {summary?.orgTimezone ?? "Asia/Kolkata"}
             </span>
           </div>
         </div>
@@ -432,8 +474,6 @@ export function AttendanceHero() {
           <div className="pointer-events-none absolute size-[260px] rounded-full border border-primary/10" />
           <div className="pointer-events-none absolute size-[300px] rounded-full border border-dashed border-primary/10" />
           <div className="absolute inset-0 m-auto size-44 rounded-full bg-primary/10 blur-3xl" />
-
-          {justCheckedIn ? <Burst /> : null}
 
           <div className="relative">
             <ProgressRing
@@ -449,73 +489,41 @@ export function AttendanceHero() {
                       Working
                     </span>
                     <span className="number-tabular mt-1.5 text-[25px] font-extrabold tracking-[-0.04em]">
-                      {isReady
-                        ? formatMinutesAsHours(Math.floor(elapsedSeconds / 60))
-                        : "—"}
+                      {formatMinutesAsHours(Math.floor(elapsedSeconds / 60))}
                     </span>
                     <span className="mt-0.5 text-[10.5px] font-medium text-muted-foreground">
-                      of 8h daily goal
+                      of 8h benchmark
                     </span>
                     <span className="mt-2.5 rounded-full bg-card/80 px-2.5 py-1 text-[9.5px] font-semibold text-muted-foreground shadow-sm">
-                      {goalPercent}% complete
+                      {formatWorkModeLabel(state.workMode)}
                     </span>
                   </>
                 ) : isCheckedOut ? (
                   <>
                     <CheckCircle2 className="size-8 text-success" />
-                    <span className="mt-2 text-[15px] font-bold">Day complete</span>
+                    <span className="mt-2 text-[15px] font-bold">
+                      Shift complete
+                    </span>
                     <span className="mt-0.5 text-[10.5px] text-muted-foreground">
-                      {formatMinutesAsHours(Math.floor(elapsedSeconds / 60))} logged
+                      {formatMinutesAsHours(Math.floor(elapsedSeconds / 60))}{" "}
+                      logged
                     </span>
                   </>
                 ) : (
                   <>
-                    <motion.span
-                      animate={{ scale: [1, 1.04, 1] }}
-                      transition={{ duration: 2.4, repeat: Infinity, ease: "easeInOut" }}
-                      className="grid size-14 place-items-center rounded-2xl bg-primary-soft text-primary"
-                    >
-                      <ScanFace className="size-7" />
-                    </motion.span>
+                    <span className="grid size-14 place-items-center rounded-2xl bg-primary-soft text-primary">
+                      <Clock3 className="size-7" />
+                    </span>
                     <span className="mt-2.5 text-[13px] font-bold">
-                      Face ID ready
+                      Web check-in
                     </span>
                     <span className="mt-0.5 text-[10.5px] text-muted-foreground">
-                      Position your face to begin
+                      No active shift yet
                     </span>
                   </>
                 )}
               </div>
             </ProgressRing>
-
-            {isWorking ? (
-              <>
-                <motion.div
-                  initial={{ opacity: 0, x: 10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.3 }}
-                  className="absolute -right-8 top-6 rounded-xl border border-border/70 bg-card/90 px-3 py-2 shadow-soft backdrop-blur"
-                >
-                  <p className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
-                    <ShieldCheck className="size-3 text-success" />
-                    Verified
-                  </p>
-                  <p className="mt-0.5 text-[11px] font-semibold">Face ID · On time</p>
-                </motion.div>
-                <motion.div
-                  initial={{ opacity: 0, x: -10 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.45 }}
-                  className="absolute -left-7 bottom-8 rounded-xl border border-border/70 bg-card/90 px-3 py-2 shadow-soft backdrop-blur"
-                >
-                  <p className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-[0.12em] text-muted-foreground">
-                    <MapPin className="size-3 text-info" />
-                    Location
-                  </p>
-                  <p className="mt-0.5 text-[11px] font-semibold">Bengaluru HQ</p>
-                </motion.div>
-              </>
-            ) : null}
           </div>
         </div>
       </div>

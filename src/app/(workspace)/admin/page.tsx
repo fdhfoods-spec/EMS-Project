@@ -2,10 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
-  ArrowDownRight,
+  ArrowRight,
   ArrowUpRight,
+  Building2,
   CalendarClock,
-  Check,
   Clock3,
   Download,
   Lightbulb,
@@ -15,7 +15,6 @@ import {
   Trophy,
   UserPlus,
   Users,
-  X,
 } from "lucide-react";
 
 import { PageHeader } from "@/components/shared/page-header";
@@ -23,10 +22,24 @@ import { ActionButton } from "@/components/shared/action-button";
 import { StatCard } from "@/components/shared/stat-card";
 import { EmployeeAvatar } from "@/components/shared/employee-avatar";
 import { OnboardingSpotlight } from "@/components/onboarding/onboarding-spotlight";
+import { EmployeeManagementPanel } from "@/components/admin/employee-management-panel";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
+import { cn, formatDateShort, formatTime } from "@/lib/utils";
 import { requireWorkspacePageAccess } from "@/lib/server/auth";
+import {
+  listAdminAttendance,
+  type AdminAttendanceRegisterResponse,
+} from "@/lib/server/attendance";
+import {
+  listAdminLeaveRequests,
+  type AdminLeaveListResponse,
+} from "@/lib/server/leave";
+import { formatLeaveDaysLabel } from "@/lib/leave-utils";
+import { listEmployees } from "@/lib/server/employees";
+import { listDepartments } from "@/lib/server/org";
+import { logServerError } from "@/lib/server/logging";
 import { employees, getEmployeeById } from "@/lib/mock-data/employees";
 import { ideas } from "@/lib/mock-data/ideas";
 
@@ -34,6 +47,8 @@ export const metadata: Metadata = {
   title: "Admin",
   description: "People analytics, attendance, and team health at a glance.",
 };
+
+export const dynamic = "force-dynamic";
 
 const trend = [
   { day: "Mon", value: 94 },
@@ -78,30 +93,6 @@ const departments = [
   { name: "People", count: 1, tone: "bg-danger" },
 ];
 
-const approvals = [
-  {
-    employeeId: "emp-005",
-    type: "Casual leave",
-    dates: "Nov 24 – Nov 25",
-    days: "2 days",
-    emoji: "🌴",
-  },
-  {
-    employeeId: "emp-008",
-    type: "Work from home",
-    dates: "Nov 20",
-    days: "1 day",
-    emoji: "🏡",
-  },
-  {
-    employeeId: "emp-009",
-    type: "Comp off",
-    dates: "Nov 22",
-    days: "1 day",
-    emoji: "⚡",
-  },
-];
-
 const pulse = [
   { label: "Energized", value: 58, tone: "bg-success" },
   { label: "Steady", value: 26, tone: "bg-info" },
@@ -109,10 +100,77 @@ const pulse = [
   { label: "At risk", value: 5, tone: "bg-danger" },
 ];
 
+const DEPARTMENT_BAR_TONES = [
+  "bg-primary",
+  "bg-info",
+  "bg-warning",
+  "bg-success",
+  "bg-danger",
+] as const;
+
 export default async function AdminPage() {
   const auth = await requireWorkspacePageAccess();
   if (auth && auth.role !== "admin") redirect("/workspace?error=admin_required");
   const openIdeas = ideas.filter((idea) => idea.status !== "shipped").length;
+
+  let realHeadcount: number | null = null;
+  let realDepartmentMix: Array<{ name: string; count: number; tone: string }> = [];
+  let departmentOptions: Array<{ id: string; name: string }> = [];
+  let adminAttendance: AdminAttendanceRegisterResponse | null = null;
+  let adminAttendanceUnavailable = false;
+  let adminPendingLeave: AdminLeaveListResponse | null = null;
+  let adminLeaveUnavailable = false;
+
+  if (auth?.role === "admin") {
+    try {
+      const [employeeResult, deptRows] = await Promise.all([
+        listEmployees({ limit: 100, offset: 0, includeArchived: false }),
+        listDepartments({ activeOnly: false }),
+      ]);
+
+      realHeadcount = employeeResult.count;
+      departmentOptions = deptRows.map((dept) => ({
+        id: dept.id,
+        name: dept.name,
+      }));
+
+      const deptCounts = new Map<string, number>();
+      for (const emp of employeeResult.employees) {
+        const name = emp.department?.trim() || "Unassigned";
+        deptCounts.set(name, (deptCounts.get(name) ?? 0) + 1);
+      }
+      realDepartmentMix = Array.from(deptCounts.entries())
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([name, count], index) => ({
+          name,
+          count,
+          tone: DEPARTMENT_BAR_TONES[index % DEPARTMENT_BAR_TONES.length],
+        }));
+    } catch (error) {
+      logServerError("admin.page.loadHeadcount", error);
+    }
+
+    try {
+      adminAttendance = await listAdminAttendance({ limit: 10, offset: 0 });
+    } catch {
+      adminAttendanceUnavailable = true;
+    }
+
+    try {
+      adminPendingLeave = await listAdminLeaveRequests({
+        status: "pending",
+        limit: 5,
+        offset: 0,
+      });
+    } catch {
+      adminLeaveUnavailable = true;
+    }
+  }
+
+  const displayedHeadcount = realHeadcount ?? employees.length;
+  const displayedDepartments =
+    realHeadcount !== null ? realDepartmentMix : departments;
+  const displayedDepartmentCount = displayedDepartments.length;
 
   return (
     <div className="space-y-5 sm:space-y-6">
@@ -131,26 +189,24 @@ export default async function AdminPage() {
               <Download className="size-4" />
               Export report
             </ActionButton>
-            <ActionButton
-              variant="gradient"
-              size="sm"
-              message="Invite teammate"
-              description="Invitations are simulated in this demo workspace."
-            >
-              <UserPlus className="size-4" />
-              Add employee
-            </ActionButton>
-            <Link href="/admin/employee/new">
-              <ActionButton
-                variant="outline"
-                size="sm"
-                message="Add employee"
-                description="Create a new employee record"
-              >
+            <Button asChild variant="outline" size="sm">
+              <Link href="/admin/leave">
+                <CalendarClock className="size-4" />
+                Leave
+              </Link>
+            </Button>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/admin/organization">
+                <Building2 className="size-4" />
+                Organization
+              </Link>
+            </Button>
+            <Button asChild variant="gradient" size="sm">
+              <Link href="/admin/employee/new">
                 <UserPlus className="size-4" />
                 Add employee
-              </ActionButton>
-            </Link>
+              </Link>
+            </Button>
           </>
         }
       />
@@ -178,29 +234,66 @@ export default async function AdminPage() {
 
       <OnboardingSpotlight />
 
+      {auth?.role === "admin" ? (
+        <EmployeeManagementPanel
+          currentAdminProfileId={auth.profile.id}
+          departments={departmentOptions}
+        />
+      ) : null}
+
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <StatCard
           icon={<Users className="size-4" />}
           label="Headcount"
-          value={employees.length}
-          description="Across 5 departments"
+          value={displayedHeadcount}
+          description={`Across ${displayedDepartmentCount} ${displayedDepartmentCount === 1 ? "department" : "departments"}`}
           trailing={
-            <Badge variant="success" size="sm">
-              <ArrowUpRight className="size-2.5" />
-              2 this quarter
-            </Badge>
+            realHeadcount !== null ? (
+              <Badge variant="soft" size="sm">
+                Live
+              </Badge>
+            ) : (
+              <Badge variant="success" size="sm">
+                <ArrowUpRight className="size-2.5" />
+                2 this quarter
+              </Badge>
+            )
           }
         />
         <StatCard
           icon={<Clock3 className="size-4" />}
           label="Present today"
-          value="8 / 10"
-          description="1 on leave · 1 remote offline"
+          value={
+            adminAttendance
+              ? `${adminAttendance.presentCount} / ${adminAttendance.totalActiveEmployees}`
+              : adminAttendanceUnavailable
+                ? "Pending SQL"
+                : "8 / 10"
+          }
+          description={
+            adminAttendance
+              ? `${adminAttendance.checkedInNowCount} currently checked in · ${adminAttendance.date}`
+              : adminAttendanceUnavailable
+                ? "Apply attendance migration to enable"
+                : "1 on leave · 1 remote offline"
+          }
           tone="success"
           trailing={
-            <Badge variant="soft" size="sm">
-              80%
-            </Badge>
+            adminAttendance ? (
+              <Badge variant="soft" size="sm">
+                {adminAttendance.totalActiveEmployees > 0
+                  ? `${Math.round((adminAttendance.presentCount / adminAttendance.totalActiveEmployees) * 100)}%`
+                  : "0%"}
+              </Badge>
+            ) : adminAttendanceUnavailable ? (
+              <Badge variant="outline-muted" size="sm">
+                Setup
+              </Badge>
+            ) : (
+              <Badge variant="soft" size="sm">
+                80%
+              </Badge>
+            )
           }
         />
         <StatCard
@@ -342,30 +435,45 @@ export default async function AdminPage() {
             </p>
           </CardHeader>
           <CardContent className="space-y-3.5">
-            {departments.map((department) => (
-              <div key={department.name}>
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-medium">{department.name}</span>
-                  <span className="text-muted-foreground">
-                    {department.count} · {Math.round((department.count / employees.length) * 100)}%
-                  </span>
-                </div>
-                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-secondary">
-                  <div
-                    className={cn("h-full rounded-full", department.tone)}
-                    style={{
-                      width: `${(department.count / employees.length) * 100}%`,
-                    }}
-                  />
-                </div>
-              </div>
-            ))}
+            {displayedDepartments.length === 0 ? (
+              <p className="py-4 text-center text-[12px] text-muted-foreground">
+                No active employees assigned to departments yet.
+              </p>
+            ) : (
+              displayedDepartments.map((department) => {
+                const denominator = Math.max(1, displayedHeadcount);
+                const percent = Math.round(
+                  (department.count / denominator) * 100,
+                );
+                return (
+                  <div key={department.name}>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-medium">{department.name}</span>
+                      <span className="text-muted-foreground">
+                        {department.count} · {percent}%
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-secondary">
+                      <div
+                        className={cn("h-full rounded-full", department.tone)}
+                        style={{
+                          width: `${(department.count / denominator) * 100}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
             <div className="flex items-center justify-between rounded-xl bg-secondary/40 px-3 py-2">
               <span className="text-[10.5px] font-medium text-muted-foreground">
-                5 departments · 10 people
+                {displayedDepartmentCount}{" "}
+                {displayedDepartmentCount === 1 ? "department" : "departments"}{" "}
+                · {displayedHeadcount}{" "}
+                {displayedHeadcount === 1 ? "person" : "people"}
               </span>
               <Badge variant="outline-muted" size="sm">
-                1 open role
+                {realHeadcount !== null ? "Live directory" : "1 open role"}
               </Badge>
             </div>
           </CardContent>
@@ -378,79 +486,161 @@ export default async function AdminPage() {
             <div>
               <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-tight">
                 Today&apos;s check-ins
-                <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-1.5 py-0.5 text-[8.5px] font-bold uppercase tracking-wider text-success">
-                  <span className="size-1.5 animate-pulse rounded-full bg-success" />
-                  Live
-                </span>
+                {adminAttendance ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-1.5 py-0.5 text-[8.5px] font-bold uppercase tracking-wider text-success">
+                    <span className="size-1.5 animate-pulse rounded-full bg-success" />
+                    Live
+                  </span>
+                ) : null}
               </h2>
               <p className="mt-0.5 text-[12px] text-muted-foreground">
-                Verified attendance for Friday, Nov 13
+                {adminAttendance
+                  ? `Web attendance register for ${adminAttendance.date} (${adminAttendance.orgTimezone})`
+                  : adminAttendanceUnavailable
+                    ? "Apply migration 202611150006_attendance_management.sql to view live check-ins"
+                    : "Verified attendance for Friday, Nov 13"}
               </p>
             </div>
-            <ActionButton
-              variant="ghost"
-              size="sm"
-              className="h-8 text-[10.5px]"
-              message="Attendance register"
-              description="The full register opens with the people module."
-            >
-              View all
-            </ActionButton>
+            <Badge variant="outline-muted" size="sm">
+              {adminAttendance
+                ? `${adminAttendance.count} ${adminAttendance.count === 1 ? "log" : "logs"}`
+                : adminAttendanceUnavailable
+                  ? "Unavailable"
+                  : "Demo"}
+            </Badge>
           </CardHeader>
           <CardContent className="pt-0">
-            <div className="hidden grid-cols-[1.6fr_0.8fr_0.7fr_0.6fr] gap-2 border-b border-border/60 px-2 pb-2 text-[9px] font-bold uppercase tracking-[0.12em] text-muted-foreground sm:grid">
-              <span>Employee</span>
-              <span>Check-in</span>
-              <span>Mode</span>
-              <span>Status</span>
-            </div>
-            <div className="divide-y divide-border/50">
-              {checkIns.map((record) => {
-                const employee = getEmployeeById(record.employeeId);
-                if (!employee) return null;
-                return (
-                  <div
-                    key={record.employeeId}
-                    className="grid grid-cols-[1fr_auto] items-center gap-2 px-2 py-2.5 sm:grid-cols-[1.6fr_0.8fr_0.7fr_0.6fr]"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <EmployeeAvatar
-                        name={`${employee.firstName} ${employee.lastName}`}
-                        status={employee.status}
-                        size="sm"
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate text-[11.5px] font-semibold">
-                          {employee.firstName} {employee.lastName}
-                        </p>
-                        <p className="truncate text-[9.5px] text-muted-foreground">
-                          {employee.designation}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 sm:contents">
-                      <span className="hidden text-[10.5px] font-medium text-muted-foreground sm:block">
-                        {record.time}
-                      </span>
-                      <span className="hidden text-[10px] text-muted-foreground sm:block">
-                        {record.mode}
-                      </span>
-                      <div className="flex flex-col items-end gap-0.5 sm:items-start">
-                        <Badge
-                          variant={record.late ? "warning" : "success"}
-                          size="sm"
-                        >
-                          {record.late ? "Late" : "On time"}
-                        </Badge>
-                        <span className="text-[9px] text-muted-foreground sm:hidden">
-                          {record.time} · {record.mode}
-                        </span>
-                      </div>
-                    </div>
+            {adminAttendanceUnavailable ? (
+              <p className="rounded-xl border border-dashed border-border/70 bg-secondary/20 px-4 py-6 text-center text-[12px] text-muted-foreground">
+                Attendance table is not initialized yet. Apply{" "}
+                <code className="font-mono text-[11px]">
+                  202611150006_attendance_management.sql
+                </code>{" "}
+                in Supabase SQL Editor.
+              </p>
+            ) : adminAttendance ? (
+              adminAttendance.entries.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-border/70 bg-secondary/20 px-4 py-6 text-center text-[12px] text-muted-foreground">
+                  No web check-ins recorded yet for {adminAttendance.date}.
+                </p>
+              ) : (
+                <>
+                  <div className="hidden grid-cols-[1.6fr_0.8fr_0.7fr_0.7fr] gap-2 border-b border-border/60 px-2 pb-2 text-[9px] font-bold uppercase tracking-[0.12em] text-muted-foreground sm:grid">
+                    <span>Employee</span>
+                    <span>Check-in</span>
+                    <span>Mode</span>
+                    <span>Status</span>
                   </div>
-                );
-              })}
-            </div>
+                  <div className="divide-y divide-border/50">
+                    {adminAttendance.entries.map((entry) => (
+                      <div
+                        key={entry.id}
+                        className="grid grid-cols-[1fr_auto] items-center gap-2 px-2 py-2.5 sm:grid-cols-[1.6fr_0.8fr_0.7fr_0.7fr]"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <EmployeeAvatar name={entry.employeeName} size="sm" />
+                          <div className="min-w-0">
+                            <p className="truncate text-[11.5px] font-semibold">
+                              {entry.employeeName}
+                            </p>
+                            <p className="truncate text-[9.5px] text-muted-foreground">
+                              {entry.designation} · {entry.department}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 sm:contents">
+                          <span
+                            className="hidden text-[10.5px] font-medium text-muted-foreground sm:block"
+                            suppressHydrationWarning
+                          >
+                            {formatTime(entry.checkInAt)}
+                          </span>
+                          <span className="hidden text-[10px] capitalize text-muted-foreground sm:block">
+                            {entry.workMode}
+                          </span>
+                          <div className="flex flex-col items-end gap-0.5 sm:items-start">
+                            <Badge
+                              variant={
+                                entry.status === "checked_in"
+                                  ? "success"
+                                  : "secondary"
+                              }
+                              size="sm"
+                            >
+                              {entry.status === "checked_in"
+                                ? "Checked in"
+                                : "Checked out"}
+                            </Badge>
+                            <span
+                              className="text-[9px] text-muted-foreground sm:hidden"
+                              suppressHydrationWarning
+                            >
+                              {formatTime(entry.checkInAt)} · {entry.workMode}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )
+            ) : (
+              <>
+                <div className="hidden grid-cols-[1.6fr_0.8fr_0.7fr_0.6fr] gap-2 border-b border-border/60 px-2 pb-2 text-[9px] font-bold uppercase tracking-[0.12em] text-muted-foreground sm:grid">
+                  <span>Employee</span>
+                  <span>Check-in</span>
+                  <span>Mode</span>
+                  <span>Status</span>
+                </div>
+                <div className="divide-y divide-border/50">
+                  {checkIns.map((record) => {
+                    const employee = getEmployeeById(record.employeeId);
+                    if (!employee) return null;
+                    return (
+                      <div
+                        key={record.employeeId}
+                        className="grid grid-cols-[1fr_auto] items-center gap-2 px-2 py-2.5 sm:grid-cols-[1.6fr_0.8fr_0.7fr_0.6fr]"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <EmployeeAvatar
+                            name={`${employee.firstName} ${employee.lastName}`}
+                            status={employee.status}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-[11.5px] font-semibold">
+                              {employee.firstName} {employee.lastName}
+                            </p>
+                            <p className="truncate text-[9.5px] text-muted-foreground">
+                              {employee.designation}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 sm:contents">
+                          <span className="hidden text-[10.5px] font-medium text-muted-foreground sm:block">
+                            {record.time}
+                          </span>
+                          <span className="hidden text-[10px] text-muted-foreground sm:block">
+                            {record.mode}
+                          </span>
+                          <div className="flex flex-col items-end gap-0.5 sm:items-start">
+                            <Badge
+                              variant={record.late ? "warning" : "success"}
+                              size="sm"
+                            >
+                              {record.late ? "Late" : "On time"}
+                            </Badge>
+                            <span className="text-[9px] text-muted-foreground sm:hidden">
+                              {record.time} · {record.mode}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
 
@@ -458,81 +648,84 @@ export default async function AdminPage() {
           <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
             <div>
               <h2 className="text-[15px] font-semibold tracking-tight">
-                Pending approvals
+                Pending leave approvals
               </h2>
               <p className="mt-0.5 text-[12px] text-muted-foreground">
-                Requests waiting on you
+                Live employee leave requests awaiting review
               </p>
             </div>
-            <Badge variant="warning" size="sm">
-              3 waiting
-            </Badge>
+            {adminPendingLeave ? (
+              <Badge
+                variant={
+                  adminPendingLeave.pendingCount > 0 ? "warning" : "success"
+                }
+                size="sm"
+              >
+                {adminPendingLeave.pendingCount} waiting
+              </Badge>
+            ) : (
+              <Badge variant="outline-muted" size="sm">
+                Unavailable
+              </Badge>
+            )}
           </CardHeader>
-          <CardContent className="space-y-2 pt-0">
-            {approvals.map((approval) => {
-              const employee = getEmployeeById(approval.employeeId);
-              if (!employee) return null;
-              return (
-                <div
-                  key={approval.employeeId}
-                  className="rounded-2xl border border-border/50 bg-secondary/20 p-3"
+          <CardContent className="space-y-2.5 pt-0">
+            {adminLeaveUnavailable || !adminPendingLeave ? (
+              <p className="rounded-xl border border-dashed border-border/70 bg-secondary/20 px-4 py-6 text-center text-[12px] text-muted-foreground">
+                {auth
+                  ? "Unable to load pending leave requests right now."
+                  : "Sign in as an administrator to review live leave requests."}
+              </p>
+            ) : adminPendingLeave.requests.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-border/70 bg-secondary/20 px-4 py-6 text-center text-[12px] text-muted-foreground">
+                All caught up — no pending leave requests right now.
+              </p>
+            ) : (
+              adminPendingLeave.requests.map((req) => (
+                <Link
+                  key={req.id}
+                  href="/admin/leave"
+                  className="block rounded-2xl border border-border/50 bg-secondary/20 p-3 transition-colors hover:border-primary/25 hover:bg-secondary/40"
                 >
                   <div className="flex items-center gap-2.5">
-                    <EmployeeAvatar
-                      name={`${employee.firstName} ${employee.lastName}`}
-                      size="sm"
-                    />
+                    <EmployeeAvatar name={req.employeeName} size="sm" />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[11.5px] font-semibold">
-                        {employee.firstName} {employee.lastName}
+                        {req.employeeName}
                       </p>
-                      <p className="text-[9.5px] text-muted-foreground">
-                        {approval.type} · {approval.days}
+                      <p className="truncate text-[9.5px] text-muted-foreground">
+                        {req.leaveTypeName} ·{" "}
+                        {formatLeaveDaysLabel(req.totalDays)}
                       </p>
                     </div>
-                    <span className="text-base">{approval.emoji}</span>
+                    <Badge variant="warning" size="sm">
+                      Pending
+                    </Badge>
                   </div>
-                  <div className="mt-2 flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1 text-[9.5px] font-medium text-muted-foreground">
+                  <div className="mt-2 flex items-center justify-between text-[9.5px] font-medium text-muted-foreground">
+                    <span className="inline-flex items-center gap-1">
                       <CalendarClock className="size-3" />
-                      {approval.dates}
+                      {formatDateShort(`${req.startDate}T00:00:00Z`)}
+                      {req.endDate !== req.startDate
+                        ? ` – ${formatDateShort(`${req.endDate}T00:00:00Z`)}`
+                        : ""}
                     </span>
-                    <div className="ml-auto flex gap-1.5">
-                      <ActionButton
-                        variant="outline"
-                        size="sm"
-                        className="h-7 border-success/30 px-2 text-[9.5px] text-success hover:bg-success-soft"
-                        message="Request declined"
-                        description={`${employee.firstName}'s request was declined.`}
-                      >
-                        <X className="size-3" />
-                        Decline
-                      </ActionButton>
-                      <ActionButton
-                        variant="success"
-                        size="sm"
-                        className="h-7 px-2 text-[9.5px]"
-                        message="Request approved"
-                        description={`${employee.firstName}'s ${approval.type.toLowerCase()} is approved.`}
-                      >
-                        <Check className="size-3" />
-                        Approve
-                      </ActionButton>
-                    </div>
+                    <span>{req.department}</span>
                   </div>
-                </div>
-              );
-            })}
-            <ActionButton
-              variant="ghost"
+                </Link>
+              ))
+            )}
+            <Button
+              asChild
+              variant="outline"
               size="sm"
-              className="w-full text-[10.5px] text-muted-foreground"
-              message="All requests"
-              description="A full approvals inbox is part of the admin module."
+              className="w-full text-[11px]"
             >
-              View all requests
-              <ArrowDownRight className="size-3" />
-            </ActionButton>
+              <Link href="/admin/leave">
+                Manage leave requests
+                <ArrowRight className="size-3.5" />
+              </Link>
+            </Button>
           </CardContent>
         </Card>
       </div>

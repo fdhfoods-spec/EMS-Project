@@ -143,7 +143,9 @@ export function Sidebar({
   const designation = auth?.profile.designation ?? "Workspace member";
   const navItems = {
     primary: primaryNav,
-    secondary: secondaryNav.filter((item) => item.href !== "/admin" || auth?.role === "admin"),
+    secondary: secondaryNav.filter(
+      (item) => !item.href.startsWith("/admin") || auth?.role === "admin",
+    ),
   };
 
   return (

@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 
+import { requireWorkspacePageAccess } from "@/lib/server/auth";
+import { resolveWorkspaceIdentity } from "@/lib/workspace-identity";
 import { GreetingHeader } from "@/components/workspace/greeting-header";
 import { AttendanceHero } from "@/components/workspace/attendance-hero";
 import { ExperienceCards } from "@/components/workspace/experience-cards";
@@ -14,11 +16,16 @@ export const metadata: Metadata = {
     "Your personalized home for attendance, achievements, team moments, and everything happening at work.",
 };
 
-export default function WorkspacePage() {
+export const dynamic = "force-dynamic";
+
+export default async function WorkspacePage() {
+  const auth = await requireWorkspacePageAccess();
+  const identity = resolveWorkspaceIdentity(auth?.profile);
+
   return (
     <div className="space-y-5 sm:space-y-6">
-      <GreetingHeader />
-      <AttendanceHero />
+      <GreetingHeader identity={identity} />
+      <AttendanceHero identity={identity} />
       <ExperienceCards />
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] xl:gap-5">

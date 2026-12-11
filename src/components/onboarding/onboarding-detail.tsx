@@ -24,7 +24,10 @@ import {
 import { toast } from "sonner";
 
 import { cn, formatRelativeTime } from "@/lib/utils";
-import { employees } from "@/lib/mock-data/employees";
+import {
+  evaluateOnboardingStages,
+  type OnboardingStageEvaluation,
+} from "@/lib/onboarding-workflow";
 import {
   buildTemplateContext,
   formatDisplayDate,
@@ -108,6 +111,15 @@ export function OnboardingDetail({ id }: { id: string }) {
   const [letterPreviewOpen, setLetterPreviewOpen] = useState(false);
   const [offerEmailOpen, setOfferEmailOpen] = useState(false);
   const [welcomeEmailOpen, setWelcomeEmailOpen] = useState(false);
+  const [detailMeta, setDetailMeta] = useState<{
+    stages: OnboardingStageEvaluation;
+    events: Array<{
+      id: string;
+      eventType: string;
+      createdAt: string;
+      metadata: Record<string, unknown>;
+    }>;
+  } | null>(null);
 
   useEffect(() => {
     if (!employee) return;
@@ -115,19 +127,60 @@ export function OnboardingDetail({ id }: { id: string }) {
     setWelcomeMessage(employee.welcome.message);
   }, [employee]);
 
-  const manager = useMemo(
-    () =>
-      employee
-        ? employees.find((person) => person.id === employee.managerId)
-        : undefined,
-    [employee],
-  );
+  useEffect(() => {
+    let active = true;
+    async function loadHistory() {
+      try {
+        const res = await fetch(`/api/onboarding/${encodeURIComponent(id)}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          stages?: OnboardingStageEvaluation;
+          events?: Array<{
+            id: string;
+            eventType: string;
+            createdAt: string;
+            metadata: Record<string, unknown>;
+          }>;
+        };
+        if (active && json.stages) {
+          setDetailMeta({
+            stages: json.stages,
+            events: json.events ?? [],
+          });
+        }
+      } catch {
+        // Fallback evaluation computed locally below
+      }
+    }
+    void loadHistory();
+    return () => {
+      active = false;
+    };
+  }, [id, employee?.updatedAt, employee?.status]);
 
-  const managerName =
-    employee?.managerName ??
-    (manager
-      ? `${manager.firstName} ${manager.lastName}`
-      : "People Experience");
+  const managerName = employee?.managerName || "People Experience";
+
+  const stageEvaluation = useMemo(() => {
+    if (detailMeta?.stages) return detailMeta.stages;
+    if (!employee) return null;
+    return evaluateOnboardingStages({
+      fullName: employee.fullName,
+      email: employee.personalEmail,
+      phone: employee.phone,
+      employeeId: employee.employeeId,
+      joiningDate: employee.joiningDate,
+      employmentType: employee.employmentType,
+      role: employee.role,
+      department: employee.department,
+      designation: employee.designation,
+      hasAuthUser: employee.accountInvited,
+      onboardingStatus: employee.status,
+      offerReady: employee.offer.content.trim().length >= 20,
+      completedAt: employee.completedAt,
+    });
+  }, [detailMeta?.stages, employee]);
 
   const timeline = useMemo(
     () => (employee ? getOnboardingTimeline(employee) : []),
@@ -432,7 +485,12 @@ export function OnboardingDetail({ id }: { id: string }) {
       </Card>
 
       <Card className="p-4 sm:p-5">
-        <OnboardingProgress status={employee.status} />
+        <OnboardingProgress
+          status={employee.status}
+          accountActivated={employee.accountActivated}
+          accountInvited={employee.accountInvited}
+          accountStatus={employee.accountStatus}
+        />
       </Card>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] xl:gap-5">
@@ -930,6 +988,54 @@ export function OnboardingDetail({ id }: { id: string }) {
             </div>
           </Card>
 
+          {stageEvaluation ? (
+            <Card className="p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[13px] font-semibold tracking-tight">
+                  Stage checklist
+                </h2>
+                <Badge
+                  variant={stageEvaluation.isComplete ? "success" : "soft"}
+                  size="sm"
+                >
+                  {stageEvaluation.completedCount}/{stageEvaluation.totalCount} (
+                  {stageEvaluation.percentComplete}%)
+                </Badge>
+              </div>
+              <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                <div
+                  className="h-full rounded-full bg-primary transition-all"
+                  style={{ width: `${stageEvaluation.percentComplete}%` }}
+                />
+              </div>
+              <ul className="mt-3 space-y-2">
+                {stageEvaluation.stages.map((stage) => (
+                  <li
+                    key={stage.key}
+                    className="flex items-start justify-between gap-2 rounded-xl border border-border/50 bg-secondary/20 px-2.5 py-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[10.5px] font-semibold">
+                        {stage.label}
+                      </p>
+                      {!stage.completed && stage.missingFields.length > 0 ? (
+                        <p className="mt-0.5 text-[9px] text-warning">
+                          Missing: {stage.missingFields.join(", ")}
+                        </p>
+                      ) : null}
+                    </div>
+                    <Badge
+                      variant={stage.completed ? "success" : "outline-muted"}
+                      size="sm"
+                    >
+                      {stage.completed ? "Done" : "Pending"}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          ) : null}
+
           <Card className="p-4">
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-[13px] font-semibold tracking-tight">
@@ -937,7 +1043,9 @@ export function OnboardingDetail({ id }: { id: string }) {
               </h2>
               <Badge variant="soft" size="sm">
                 <Clock3 className="size-3" />
-                {timeline.filter((item) => item.at).length} events
+                {detailMeta?.events.length
+                  ? `${detailMeta.events.length} logged`
+                  : `${timeline.filter((item) => item.at).length} events`}
               </Badge>
             </div>
             <ol className="mt-3 space-y-3">
@@ -984,6 +1092,28 @@ export function OnboardingDetail({ id }: { id: string }) {
                 </li>
               ))}
             </ol>
+            {detailMeta && detailMeta.events.length > 0 ? (
+              <div className="mt-4 border-t border-border/60 pt-3">
+                <p className="text-[9.5px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
+                  Audit history
+                </p>
+                <ul className="mt-2 space-y-1.5">
+                  {detailMeta.events.slice(0, 8).map((ev) => (
+                    <li
+                      key={ev.id}
+                      className="flex items-center justify-between gap-2 text-[9.5px]"
+                    >
+                      <span className="truncate font-medium text-foreground">
+                        {ev.eventType.replaceAll(".", " · ").replaceAll("_", " ")}
+                      </span>
+                      <span className="shrink-0 text-muted-foreground">
+                        {formatRelativeTime(ev.createdAt)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
           </Card>
         </aside>
       </div>
